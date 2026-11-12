@@ -752,11 +752,11 @@ void IntervalSelectionActivity::render(RenderLock&&) {
     const auto actions = touchActionLayout(touchScreen);
     const char* labels[] = {tr(STR_CONFIRM), tr(STR_CANCEL)};
     TouchActionButtons::draw(renderer, actions, labels, 0, -1, UI_10_FONT_ID);
-    if (showsSideStepHint()) {
+    if (layout.showSteps && showsSideStepHint()) {
       // Under the step controls (all four share one top and height), and only while it ends above the first
       // action button: 36 px to spare in landscape, where that button is highest.
-      const Rect stepRect =
-          usesTextTouchStepControls() ? touchStepLabelRect(touchScreen, 0) : touchStepButtonRect(touchScreen, 0);
+      const Rect stepRect = usesTextTouchStepControls() ? touchStepLabelRect(touchScreen, 0, layout.stepsY)
+                                                        : touchStepButtonRect(touchScreen, 0, layout.stepsY);
       const int hintY = stepRect.y + stepRect.height + SIDE_STEP_HINT_GAP;
       if (hintY + renderer.getLineHeight(SMALL_FONT_ID) <= actions.buttons[0].y) {
         drawStepHintLine(hintY, StrId::STR_SIDE_BUTTONS, largeStep);
