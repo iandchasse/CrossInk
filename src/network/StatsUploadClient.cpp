@@ -78,7 +78,7 @@ int sendFileBody(HttpClient& http, FsFile& source, const Receive& receive, bool&
       LOG_ERR("StatsSync", "Cannot read complete upload body");
       return -1;
     }
-    return http.sendRequest("PUT", payload.get(), length, receive);
+    return http.sendRequest("PUT", payload.get(), length, receive, stoppedAtCutoff);
   }
 }
 }  // namespace
@@ -193,9 +193,9 @@ StatsUploadClient::Result StatsUploadClient::putBody(const char* endpoint, const
     size += length;
     return true;
   };
-  const int status = filePath
-                         ? sendFileBody(http, source, receive, uploadLowMemory)
-                         : http.sendRequest("PUT", reinterpret_cast<const uint8_t*>(payload), strlen(payload), receive);
+  const int status = filePath ? sendFileBody(http, source, receive, uploadLowMemory)
+                              : http.sendRequest("PUT", reinterpret_cast<const uint8_t*>(payload), strlen(payload),
+                                                 receive, stoppedAtCutoff);
   complete = http.responseComplete();
 #endif
   // File-backed uploads release TLS and the SD reader before parsing acknowledgment.
@@ -274,7 +274,7 @@ StatsUploadClient::Result StatsUploadClient::get(const char* endpoint, const cha
   size_t size = 0;
   bool stored = true;
   const auto store = [&](const uint8_t* data, const size_t length) {
-    if (stoppedAtCutoff() || length > maxBytes - size || file.write(data, length) != length) {
+    if (length > maxBytes - size || file.write(data, length) != length) {
       stored = false;
       return false;
     }
@@ -287,7 +287,7 @@ StatsUploadClient::Result StatsUploadClient::get(const char* endpoint, const cha
   const auto& body = http.getString();
   complete = store(reinterpret_cast<const uint8_t*>(body.c_str()), body.length());
 #else
-  const int status = http.GET(store);
+  const int status = http.GET(store, stoppedAtCutoff);
   complete = http.responseComplete();
 #endif
   http.end();

@@ -9,6 +9,9 @@
 #include <ArduinoJsonStringCompat.h>
 #endif
 #include <HalStorage.h>
+#ifndef SIMULATOR
+#include <HalPowerManager.h>
+#endif
 #include <I18n.h>
 #include <JsonFileReader.h>
 #include <Logging.h>
@@ -238,7 +241,7 @@ KOReaderSyncClient::Error readProgressResponse(const std::string& url, JsonDocum
       return Client::NETWORK_ERROR;
     }
     applyAuthHeaders(http);
-    const int status = http.GET(store);
+    const int status = http.GET(store, [] { return powerManager.lowBatteryCutoffTripped(); });
     complete = http.responseComplete();
 #endif
     Client::lastHttpCode = status;
@@ -601,12 +604,14 @@ int putJson(const std::string& url, const std::string& body) {
   applyAuthHeaders(http);
   http.addHeader("Content-Type", "application/json");
   size_t received = 0;
-  const int status = http.sendRequest("PUT", reinterpret_cast<const uint8_t*>(body.data()), body.size(),
-                                      [&](const uint8_t*, size_t length) {
-                                        if (length > MAX_AUTH_RESPONSE_BYTES - received) return false;
-                                        received += length;
-                                        return true;
-                                      });
+  const int status = http.sendRequest(
+      "PUT", reinterpret_cast<const uint8_t*>(body.data()), body.size(),
+      [&](const uint8_t*, size_t length) {
+        if (length > MAX_AUTH_RESPONSE_BYTES - received) return false;
+        received += length;
+        return true;
+      },
+      [] { return powerManager.lowBatteryCutoffTripped(); });
   // HTTP 204 has no body even without Content-Length. The transport may
   // otherwise wait for connection close and report an incomplete empty body.
   const bool complete = http.responseComplete() || (status == 204 && received == 0);
