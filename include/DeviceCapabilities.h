@@ -174,7 +174,10 @@ inline bool boardSideKeysShareAdcLadder() {
 // (Silkscreen) cannot press them together, so it offers no chord.
 inline bool deviceSupportsSideButtonChord(const HalGPIO& gpio) {
   if (boardSideKeysShareAdcLadder()) return false;
-#if CROSSINK_APP_DEVICE_X4CLASSIC || defined(SIMULATOR_DEVICE_X4_CLASSIC)
+#if FREEINK_DEVICE_EEGO_A4
+  // EEGO reserves Up + Down for a hardware reset.
+  return false;
+#elif CROSSINK_APP_DEVICE_X4CLASSIC || defined(SIMULATOR_DEVICE_X4_CLASSIC)
   return true;
 #else
   return gpio.hasTouch();

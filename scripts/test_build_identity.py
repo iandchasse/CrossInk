@@ -119,7 +119,7 @@ class BuildIdentityTest(unittest.TestCase):
         globals_ = function.__globals__
         previous = globals_["get_git_short_sha"]
         self.addCleanup(globals_.__setitem__, "get_git_short_sha", previous)
-        for name in ("default", "sticky", "x4-pro", "x4-classic", "silkscreen", "silkscreen-batlog", "silkscreen-368",
+        for name in ("default", "sticky", "x4-pro", "x4-classic", "eego_a4", "eego_a4-debug", "silkscreen", "silkscreen-batlog", "silkscreen-368",
                      "silkscreen-368-batlog", "debug", "sticky-debug", "x4-pro-debug", "test", "gh_release_rc",
                      "x4-pro-simulator"):
             captures = []

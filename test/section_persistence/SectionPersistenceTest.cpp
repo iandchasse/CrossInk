@@ -23,7 +23,7 @@ extern uint32_t testHyphenationIdentity;
 extern std::vector<BookMetadataCache::TocEntry> testTocEntries;
 
 namespace {
-constexpr uint8_t kFullVersion = 104;
+constexpr uint8_t kFullVersion = 108;
 constexpr uint8_t kPreRoundingFullVersion = 100;
 constexpr uint8_t kPreRoundingPartialVersion = 0xD5;
 constexpr uint8_t kStablePageFullVersion = 99;
@@ -35,7 +35,7 @@ constexpr uint8_t kPreImageAlignmentPartialVersion = 0xCF;
 constexpr uint8_t kPreFieldsetFullVersion = 93;
 constexpr uint8_t kPreFieldsetPartialVersion = 0xCE;
 constexpr uint8_t kS3BitmapFullVersion = 90;
-constexpr uint8_t kPartialVersion = 0xD9;
+constexpr uint8_t kPartialVersion = 0xDD;
 constexpr uint8_t kS3BitmapPartialVersion = 0xCB;
 constexpr uint8_t kC3BitmapFullVersion = 89;
 constexpr uint8_t kC3BitmapPartialVersion = 0xCA;
@@ -49,8 +49,8 @@ constexpr uint8_t kOlderFullVersion = 79;
 constexpr uint8_t kOlderPartialVersion = 0xF4;
 constexpr uint8_t kEarlierFullVersion = 78;
 constexpr uint8_t kEarlierPartialVersion = 0xF2;
-constexpr uint8_t kLastReleaseFullVersion = 77;
-constexpr uint8_t kLastReleasePartialVersion = 0xF3;
+constexpr uint8_t kLastReleaseFullVersion = 83;
+constexpr uint8_t kLastReleasePartialVersion = 0xC4;
 constexpr uint8_t kPreviousReleasePrepPartialVersion = 0x80;
 
 ReaderRenderSpec renderSpec() {
@@ -191,12 +191,20 @@ TEST_F(SectionPersistenceTest, FailedCommitKeepsThePreviousReadableCache) {
 }
 
 TEST_F(SectionPersistenceTest, RejectsCachesFromPreviousLayoutRevisions) {
-  for (const uint8_t staleVersion : {uint8_t{103},
+  for (const uint8_t staleVersion : {uint8_t{107},
+                                     uint8_t{0xDC},
+                                     uint8_t{106},
+                                     uint8_t{0xDB},
+                                     uint8_t{105},
+                                     uint8_t{0xDA},
+                                     uint8_t{103},
                                      uint8_t{0xD8},
                                      uint8_t{102},
                                      uint8_t{0xD7},
                                      uint8_t{101},
                                      uint8_t{0xD6},
+                                     uint8_t{104},
+                                     uint8_t{0xD9},
                                      kPreRoundingFullVersion,
                                      kPreRoundingPartialVersion,
                                      kStablePageFullVersion,
@@ -229,7 +237,11 @@ TEST_F(SectionPersistenceTest, RejectsCachesFromPreviousLayoutRevisions) {
                                      kEarlierPartialVersion,
                                      kLastReleaseFullVersion,
                                      kLastReleasePartialVersion,
-                                     kPreviousReleasePrepPartialVersion}) {
+                                     kPreviousReleasePrepPartialVersion,
+                                     uint8_t{77},
+                                     uint8_t{0xF3},
+                                     uint8_t{80},
+                                     uint8_t{0xC1}}) {
     SectionHarness harness;
     harness.begin();
     harness.appendPages(1);

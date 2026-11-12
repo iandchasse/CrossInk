@@ -3,7 +3,17 @@
 ### Changed
 
 - Silkscreen frontlight retains 100 brightness percentages interpolated over original 1..50% and migrates both earlier formats downward by output. Restore after sleep or maintenance restart waits 250 ms after the first screen update and checks startup readings; other resets leave the light off while keeping the saved wake preference.
-
+- Silkscreen: reselect Light Controls shortcuts after updating: upstream gesture toggles use their previous values. The panel action is now Short Power 41 and Long Menu 30.
+- Silkscreen: CrossInk now uses the FreeInk SDK's shared Silkscreen branch, which brings keyboard updates to every device: the outer control keys line up with the top row, the German keyboard adds ä and ö, and the French keyboard gains long-press accents (è, ê, à, ç, ù, î and ô).
+- Silkscreen: with the shared SDK, the battery and clock text in screen headers is centred on the visible letters on every device.
+- Silkscreen: with the shared SDK, the other ESP32-S3 devices (X4 Pro, X4 Classic, Sticky) hold their power-button wake pin on a pull-resistor in the low-power domain, and keep that domain powered, during deep sleep, so a pin without a resistor of its own cannot float and wake the device at random; a clock chip that does not answer at the first read is asked again before it counts as missing; and Sticky's panel runs its SPI bus at 20 MHz instead of 40.
+- Silkscreen: network screens switch Wi-Fi off as soon as their work is done (update check results, KOReader sign-in and failed syncs, clock sync, a Calibre error, a failed Wi-Fi connection) instead of when you leave them, run at full speed only while they work, and leave sleep to the sleep timeout while they wait for you. The Wi-Fi list and the on-screen keyboard no longer keep the reader awake by themselves.
+- Silkscreen: Nearby stats sync, position sync and file transfer listen or look for another reader for up to 2 minutes, keep the reader awake only while an exchange runs, and switch the radio off on their result screens. Press Sync or Share, pick a found reader, or open the transfer again to restart it.
+- Silkscreen: shortcuts that start Wi-Fi or Nearby (sync progress, file transfer, Calibre, join network, hotspot, nearby position sync) do nothing while the battery reads at its cutoff.
+- Silkscreen: a front light with warm and cool strings now blends them for a warmth between the ends instead of picking one, once both strings have lit since the last reset (`-DSILKSCREEN_FRONTLIGHT_BLEND_HZ=0` in `frontlight_flags` keeps the fixed choice).
+- Silkscreen: the first warmth change after a wake that needs the light's other colour shows that colour for half a second while its string is checked, instead of going dark first; switching the light off or sleeping during the check waits for the light's power to settle before the colour changes.
+- Silkscreen: the battery percentage moves in 5% steps instead of 10% steps, estimated from the cell's voltage (the board has no fuel gauge) and cut down to a multiple of 5, with 100 shown from 98% up so a full cell resting just under 4.2 V reads 100%. A reading under 5% shows 0, and the battery icon's three bars now light at 15%, 45% and 75%. It reads a few percent low while the front light is on or the reader is busy, and high while charging. The `silkscreen-batlog` build keeps 1% steps. Other devices keep their readings.
+- Silkscreen: the Light Controls shortcut (Short Power, Long Power, a side button or a Quick Actions slot) is saved as a different value now, because upstream's Home/Reader shortcut took the one it used. A Light Controls shortcut saved by an earlier build reads as Home/Reader, which a unit with the touchscreen fitted now offers too, so it runs Home/Reader until you change it: choose Light Controls again in Settings > Controls or Quick Actions. The long-press Confirm and long-press Back values are unchanged.
 
 ### Added
 
@@ -37,51 +47,6 @@
 - Silkscreen: on the Cover Grid Home theme, which has no Reading Stats tab, the Reading Stats shortcut (Short Power, Long Power or a Quick Actions slot) opens Reading Stats: the highlighted book's stats and the totals. It does nothing while there are no stats to show, and Quick Actions leaves it out then.
 - Silkscreen: port notes in `docs/silkscreen/`: the board's firmware requirements and modularity notes (copied from CrossPoint), the battery-drain rules with where CrossInk implements each, the porting and weekly upkeep procedure, and the bring-up checklist.
 - Silkscreen: the Silkscreen builds take upstream's OpenType CFF font support (`-DFREEINK_FONT_ENABLE_CFF=1`, set in every ESP32-S3 env upstream), so they read `.otf` fonts with CFF outlines as well as the TrueType-outline ones.
-- BOOX Picco Support
-- Discover and upload static `.otf` fonts on ESP32-S3 readers, including OpenType CFF fonts and CFF files named `.ttf`, from SD or the Fonts web upload. Variable fonts and font collections remain unsupported (CrossPoint #3646, #3717).
-- Assign Select Chapter to shortcuts, Quick Actions, or touch gestures to open the chapter list directly in EPUB and XTC books.
-- Track active reading seconds by local day, sync daily reading time to CrossPoint Sync, and show today's total and 7-day average on the This Device reading stats page.
-- Preview OPDS book descriptions before downloading, with scrollable text on touch and button devices. Long descriptions show a bounded excerpt.
-- Sync a selected EPUB’s progress or an XTC book’s reading stats from its Library or File Browser context menu; Sync Folder and Sync Books include XTC stats too.
-- Choose Use Server Filename for each OPDS server to match reading progress across devices. When off (the default), or if the server name is missing or unsafe, downloads use the selected Filename format.
-- View device hardware, firmware/build identity, storage, and memory diagnostics in Settings → System → About without exposing network or device identifiers. Export allowlisted diagnostics and global preferences as local support JSON after confirming the scope; optional EPUB overrides are anonymous, and network/device identifiers, credentials, and reading history are excluded.
-- Choose Display or Display (B&W) in Images globally or for individual EPUB books, independently of text anti-aliasing.
-- Use Home/Reader shortcuts on touch devices.
-- Customize reader and global status bars: choose Small, Medium, or Large text for each reader bar, set a separate global text size, choose battery display (Icon + %, Icon Only, or % Only) independently for the top, bottom, and global bars, and hide either reader bar without clearing its assigned slots.
-- Finished EPUB and XTC books show a checkmarked book icon in the File Browser and Library list.
-- Calibrate each screen edge in Settings → Display → Screen Calibration to keep text and status bars clear of the bezel. Calibration stays on the device when changing SD cards.
-- Choose Directional or Legacy menu navigation in Controls to restore the previous button behavior in Settings and the reader menu.
-- Sync Books from the new Sync Server section in File Transfer to sync progress, reading stats, and clippings for every book on the SD card in one pass, without needing a Library refresh. Sync Reading Stats and Sync Clippings, shown there when that data is turned on under What to Sync, upload only stats or only clippings without touching reading positions; reading stats use a one-time catch-up and then send only changed books, while clippings sync both ways across local EPUBs.
-- Render publisher drop caps, bordered and shaded blocks, preserved whitespace, and more CSS selectors in EPUBs; scalable fonts also support mixed sizes within a line (CrossPoint #3891).
-- Install and edit interface languages from SD files, including community languages, with English fallback for missing translations. Browser translation editors and release downloads use an automatically generated, versioned English template and compatibility catalog.
-- Install, update, and remove EPUB hyphenation packs from SD; English remains built in, and book layouts refresh when their packs change.
-- Show the current chapter title under the book title in the reader menu on button devices and in the X4 Pro pull-down drawer; the drawer tightens its spacing to keep the handle on screen in landscape.
-- Tighten or widen Word Spacing with a -4 to +4 slider and live preview.
-- Adjust Character Spacing from -5 to +5 with a live preview in Reader settings and the in-book Reader Font menu.
-- On touch devices, adjust EPUB text selection with draggable handles and use the floating Look Up and Clip toolbar. Clipping remains available without an installed dictionary.
-- Adds batched folder syncing for book progress, reading stats, and clippings when servers support it
-- Render EPUB headings and CSS font sizes on X3/X4 using available bitmap sizes; optional SD sizes stay within a small memory budget and fall back safely when memory is tight.
-- Choose whether the built-in EPUB upload optimizer removes embedded fonts; removal is on by default and can be remembered in the browser.
-- Render EPUB fieldsets as outlined boxes with padding, honoring publisher border styles and continuing across pages.
-- Show a one-time What's New screen after updating, with a one-click Update for an outdated language pack; reopen it anytime in Settings → System → Release Notes.
-- Choose a download folder for each OPDS server on the device or web portal, with options to use the shared default or SD root.
-- Choose a sync server type and custom authentication headers; compatible servers can receive ISBN, ASIN, and series metadata when sharing metadata is enabled.
-- Swipe left on File Browser, Library list, and bookmark rows to reveal a delete button, with confirmation before removal (adapted from Uri Tauber, CrossPoint #3712).
-- Fill missing characters throughout the UI, including translated menu labels and dialogs, using the selected UI Fallback Font while preserving built-in characters and the reading font.
-- Assign Rotate Page 180° to Power, Home, front-button long presses, and button chords as well as side buttons, from device or web settings.
-- Assign separate front Left and Right long-press shortcuts, with the same actions as side buttons. Existing shared assignments migrate automatically.
-- Pause and resume page-turn taps and swipes with the Disable Page Turn Gestures shortcut, without changing menu access or other touch gestures.
-- Enable Tilt: Next Page Only in Controls to advance a page with either tilt direction on supported devices.
-- Jump to a percentage in XTC and XTCH books from the reader menu, using the same slider and numeric keypad as EPUB books.
-- Install SD card plugins with browser interfaces, on-device catalogs, sign-in, and configurable download folders. Enable Plugins in Settings → System, then open Plugins from Home. Download the optional Plugin Hub to discover, install, and update compatible plugins.
-- Center Status Bar option for the top and bottom reader status bars, which centers all items in one row joined by a •, ·, –, or | separator.
-- Browse OPDS 2 JSON catalogs, groups, facets, publication descriptions, and indirect EPUB links using the same bounded catalog storage as Atom feeds. OAuth and LCP service fulfillment are not included (CrossPoint #3629).
-- Render non-interlaced GIF images, covers, and thumbnails in EPUBs, using the first frame of animated files (CrossPoint #2299).
-- Uninstall an installed plugin after holding Confirm for one second or long-pressing its row, with confirmation before its files are removed (CrossPoint #4100).
-- Choose Cover Overlay to place a transparent sleep image over the current book cover (CrossPoint #3770).
-- Sync combined reading streaks back from CrossPoint Sync, including reading on other devices, while keeping local reading and upload totals separate.
-- Advanced Wi-Fi transmit-power setting with a per-device limit; Default preserves existing radio behavior.
-- Show the publisher’s body font as a disabled Font Family value in the in-book Reader Font menu when "Publisher Font" is set to "All Text"; keep the normal picker available when the body uses the reader font.
 
 ### Fixed
 
@@ -130,6 +95,62 @@
 - Silkscreen: Download Languages and Hyphenation Packs switch Wi-Fi off as soon as the message on screen can only close it (no catalog, nothing to install, already current, or a language that is ready but whose setting could not be saved, which only offers a restart), not when it is closed.
 - Silkscreen: on battery, when the sync server has no batch route, the per-book progress uploads of a bulk sync stop at the battery's cutoff and the reader sleeps, instead of sending up to eight more positions first.
 - Silkscreen: with Sync stats or Sync clippings on, Sync Book no longer sends them while the connection is in its low-power mode after Apply remote, where a stalled request could end in "Stats sync failed" although the position had been applied.
+
+## [v2.0.0] - 2026-11-04
+
+### Added
+
+- Support BOOX Picco readers, including frontlight controls, the slide switch, touchscreen locking, USB Drive, tilt page turns, and firmware downloads.
+- Support EEGO Reader A4 with touch, optional frontlight, scalable fonts, USB Drive, and dedicated debug, release, and release-candidate firmware assets.
+- Discover and upload static `.otf` fonts on ESP32-S3 readers, including OpenType CFF fonts and CFF files named `.ttf`, from SD or the Fonts web upload. Variable fonts and font collections remain unsupported (CrossPoint #3646, #3717).
+- Assign Select Chapter to shortcuts, Quick Actions, or touch gestures to open the chapter list directly in EPUB and XTC books.
+- Track active reading seconds by local day, sync daily reading time to CrossPoint Sync, and show today's total and 7-day average on the This Device reading stats page.
+- Preview OPDS book descriptions before downloading, with scrollable text on touch and button devices. Long descriptions show a bounded excerpt.
+- Sync a selected EPUB’s progress or an XTC book’s reading stats from its Library or File Browser context menu; Sync Folder and Sync Books include XTC stats too.
+- Choose Use Server Filename for each OPDS server to match reading progress across devices. When off (the default), or if the server name is missing or unsafe, downloads use the selected Filename format.
+- View device hardware, firmware/build identity, storage, and memory diagnostics in Settings → System → About without exposing network or device identifiers. Export allowlisted diagnostics and global preferences as local support JSON after confirming the scope; optional EPUB overrides are anonymous, and network/device identifiers, credentials, and reading history are excluded.
+- Choose Display or Display (B&W) in Images globally or for individual EPUB books, independently of text anti-aliasing.
+- Use Home/Reader shortcuts on touch devices.
+- Customize reader and global status bars: choose Small, Medium, or Large text for each reader bar, set a separate global text size, choose battery display (Icon + %, Icon Only, or % Only) independently for the top, bottom, and global bars, and hide either reader bar without clearing its assigned slots.
+- Finished EPUB and XTC books show a checkmarked book icon in the File Browser and Library list.
+- Calibrate each screen edge in Settings → Display → Screen Calibration to keep text and status bars clear of the bezel. Calibration stays on the device when changing SD cards.
+- Choose Directional or Legacy menu navigation in Controls to restore the previous button behavior in Settings and the reader menu.
+- Sync Books from the new Sync Server section in File Transfer to sync progress, reading stats, and clippings for every book on the SD card in one pass, without needing a Library refresh. Compatible servers batch folder requests. Sync Reading Stats and Sync Clippings, shown there when that data is turned on under What to Sync, upload only stats or only clippings without touching reading positions; reading stats use a one-time catch-up and then send only changed books, while clippings sync both ways across local EPUBs.
+- Render publisher drop caps, bordered and shaded blocks, fieldsets continuing across pages, preserved whitespace, and more CSS selectors in EPUBs; scalable fonts also support mixed sizes within a line (CrossPoint #3891).
+- Install and edit interface languages from SD files, including community languages, with English fallback for missing translations. Browser translation editors and release downloads use an automatically generated, versioned English template and compatibility catalog.
+- Install, update, and remove EPUB hyphenation packs from SD; English remains built in, and book layouts refresh when their packs change.
+- Show the current chapter title under the book title in the reader menu on button devices and in the X4 Pro pull-down drawer; the drawer tightens its spacing to keep the handle on screen in landscape.
+- Adjust Word Spacing from -4 to +4 and Character Spacing from -5 to +5, with live previews in Reader settings and the in-book Reader Font menu.
+- On touch devices, adjust EPUB text selection with draggable handles and use the floating Look Up and Clip toolbar. Clipping remains available without an installed dictionary.
+- Render EPUB headings and CSS font sizes on X3/X4 using available bitmap sizes; optional SD sizes stay within a small memory budget and fall back safely when memory is tight.
+- Choose whether the built-in EPUB upload optimizer removes embedded fonts; removal is on by default and can be remembered in the browser.
+- Show a one-time What's New screen after updating, with a one-click Update for an outdated language pack; reopen it anytime in Settings → System → Release Notes.
+- Choose a download folder for each OPDS server on the device or web portal, with options to use the shared default or SD root.
+- Choose a sync server type and custom authentication headers; compatible servers can receive ISBN, ASIN, and series metadata when sharing metadata is enabled.
+- Swipe left on File Browser, Library list, and bookmark rows to reveal a delete button, with confirmation before removal (adapted from Uri Tauber, CrossPoint #3712).
+- Fill missing characters throughout the UI, including translated menu labels and dialogs, using the selected UI Fallback Font while preserving built-in characters and the reading font.
+- Assign Rotate Page 180° to Power, Home, front-button long presses, and button chords as well as side buttons, from device or web settings.
+- Assign separate front Left and Right long-press shortcuts, with the same actions as side buttons. Existing shared assignments migrate automatically.
+- Pause and resume page-turn taps and swipes with the Disable Page Turn Gestures shortcut, without changing menu access or other touch gestures.
+- Enable Tilt: Next Page Only in Controls to advance a page with either tilt direction on supported devices.
+- Jump to a percentage in XTC and XTCH books from the reader menu, using the same slider and numeric keypad as EPUB books.
+- Install SD card plugins with browser interfaces, on-device catalogs, sign-in, and configurable download folders. Enable Plugins in Settings → System, then open Plugins from Home. Download the optional Plugin Hub to discover, install, and update compatible plugins.
+- Center Status Bar option for the top and bottom reader status bars, which centers all items in one row joined by a •, ·, –, or | separator.
+- Browse OPDS 2 JSON catalogs, groups, facets, publication descriptions, and indirect EPUB links using the same bounded catalog storage as Atom feeds. OAuth and LCP service fulfillment are not included (CrossPoint #3629).
+- Render non-interlaced GIF images, covers, and thumbnails in EPUBs, using the first frame of animated files (CrossPoint #2299).
+- Uninstall an installed plugin after holding Confirm for one second or long-pressing its row, with confirmation before its files are removed (CrossPoint #4100).
+- Choose Cover Overlay to place a transparent sleep image over the current book cover (CrossPoint #3770).
+- Sync combined reading streaks back from CrossPoint Sync, including reading on other devices, while keeping local reading and upload totals separate.
+- Advanced Wi-Fi transmit-power setting with a per-device limit; Default follows the device's radio limit.
+- Show the publisher’s body font as a disabled Font Family value in the in-book Reader Font menu when "Publisher Font" is set to "All Text"; keep the normal picker available when the body uses the reader font.
+- Choose Low, Normal, or High Tilt Sensitivity in Controls; Normal keeps the existing flick behavior.
+- Add the Estonian (Eesti) interface language pack, contributed by paavoph (discussion #928).
+
+### Fixed
+
+- Prevent extra spacing in runtime TrueType/OpenType fonts by rounding glyph advances only at pixel placement; existing EPUB layouts rebuild automatically (adapted from gkaindl, CrossPoint #4431).
+- Preserve previously synced reading history when replacing an SD card or resetting local stats. New reading adds to cloud history without counting retries twice. Requires an updated CrossPoint Sync server; older servers leave stats pending.
+- Keep publisher CSS styles active when free heap falls below 48 KiB; existing EPUB page caches rebuild automatically (CrossPoint #4032).
 - Keep font upload and delete feedback visible while scrolling on the web portal, including mobile, and prevent older notification timers from hiding newer messages (adapted from CrossPoint #3984).
 - Keep web dialogs open when a text-selection drag ends outside the dialog, while preserving backdrop clicks and upload-in-progress protection (adapted from Crestwave, CrossPoint #3931).
 - Normalize new web-upload filenames to composed Unicode (NFC), including duplicate checks, so accented filenames remain accessible across platforms (adapted from serialx, CrossPoint #3961).
@@ -167,7 +188,7 @@
 - Measure the top margin in global screen-margin previews from the bottom of the header bar, removing the extra gap.
 - Display the "Sleeping..." toast on sleep.
 - Retry a saved Wi-Fi network found by scanning after the initial automatic connection fails, before asking you to select a network.
-- Show the Loading notice as soon as a book starts to open, cached books included (it no longer waits 300 ms, and quick opens no longer stay quiet), and keep it from overlapping the Indexing notice. The first page after the notice is drawn with a half refresh.
+- Restore Loading feedback for slow book opens, including cached books, after a 300 ms delay between loading stages; quick opens stay quiet.
 - Smart sync only looks up remote progress under the configured Document Matching method, so a position saved for a different version of the file can no longer move you to the wrong place.
 - Remove unused button-hint space from Progress Sync screens on touch devices, including landscape.
 - Keep words intact across text chunks in long EPUB paragraphs, including non-Latin text and combining marks (#844).
@@ -221,7 +242,7 @@
 - Keep saved EPUB highlights aligned at tight line spacing and preserve letters on adjacent lines (#893).
 - Stabilize X4 battery percentages across page turns and status bars, and keep the percentage visible while the battery reading changes (#904).
 - Remove the misleading submenu arrow from Reset TTF Defaults and show a popup confirming the reset or reporting a save failure.
-- Fix slanted and wrapped EPUB covers from progressive JPEGs on Home and sleep screens (#907).
+- Fix slanted and wrapped EPUB covers from progressive JPEGs on Home and sleep screens; existing decoded images and thumbnails regenerate automatically (#907).
 - Preserve saved clippings after corrupt or incomplete store loads, recover interrupted replacements before editing, and report clipping-index allocation failures safely.
 - Keep File Transfer responsive after stalled browser replies, malformed uploads, oversized discovery packets, and abandoned upload connections; hotspot captive-portal checks now reach the home page without intercepting WebDAV writes.
 - Retry a failed font catalog download from either touch or buttons, and show font/settings load errors instead of accepting incomplete lists.
@@ -233,26 +254,25 @@
 - Choose optional SD bitmap font sizes from EPUB stylesheet headings instead of always loading a double-size font, while keeping the existing C3 memory limits and safe fallback.
 - Honor Next Page and Previous Page power-button assignments while viewing dictionary definitions.
 - Preserve book text between dictionary button hints and above inactive button markers.
+- Prevent Page Overlay sleep from triggering an extra reader shortcut, and preserve the page's Dark Mode colors.
+- Center and scale custom sleep BMPs correctly in Fit and Crop modes, including smaller images on X3 (fixes #925; adapted from CrossPoint #4185).
+- Connect to OPDS and other HTTPS servers that require SHA-384 certificate signatures during TLS 1.3 setup.
+- Prepare and verify language and hyphenation downloads before the release workflow creates its firmware draft, so download failures are caught before publication.
+- Apply Sunlight Fading Fix only to the X3 and X4 panels it supports.
+- Keep System settings rows and selection highlights above the CrossInk version footer on every screen size.
+- Keep EPUB clipping highlights on the original passage after font, spacing, orientation, and layout changes, without highlighting repeated phrases elsewhere (#931). Save and sync stable source positions, and upgrade older clippings when their original coordinates can be verified.
+- Keep root fonts, dictionaries, plugins, sleep, and sleep-overlay resource folders out of Library scans; existing indexes refresh after upgrading (CrossPoint #4373).
+- Include combining accent marks when generating latin-ext SD font packs (CrossPoint #4358).
+- Restore publisher spacing around grouped EPUB chapter headings and align subtitles with the chapter number (#940).
+- Prevent an X4 Pro startup crash after KOReader sync by giving the ESP32-S3 core-to-core tasks enough stack for input interrupt setup (#938).
+- Preserve clipping and bookmark titles and authors when marking EPUBs finished and moving them to Read; recover existing blank saved-book labels from EPUB metadata (#945).
 
 ### Changed
 
-- Silkscreen: reselect Light Controls shortcuts after updating: upstream gesture toggles use their previous values. The panel action is now Short Power 41 and Long Menu 30.
-
-- Silkscreen: CrossInk now uses the FreeInk SDK's shared Silkscreen branch, which brings keyboard updates to every device: the outer control keys line up with the top row, the German keyboard adds ä and ö, and the French keyboard gains long-press accents (è, ê, à, ç, ù, î and ô).
-- Silkscreen: with the shared SDK, the battery and clock text in screen headers is centred on the visible letters on every device.
-- Silkscreen: with the shared SDK, the other ESP32-S3 devices (X4 Pro, X4 Classic, Sticky) hold their power-button wake pin on a pull-resistor in the low-power domain, and keep that domain powered, during deep sleep, so a pin without a resistor of its own cannot float and wake the device at random; a clock chip that does not answer at the first read is asked again before it counts as missing; and Sticky's panel runs its SPI bus at 20 MHz instead of 40.
-- Silkscreen: network screens switch Wi-Fi off as soon as their work is done (update check results, KOReader sign-in and failed syncs, clock sync, a Calibre error, a failed Wi-Fi connection) instead of when you leave them, run at full speed only while they work, and leave sleep to the sleep timeout while they wait for you. The Wi-Fi list and the on-screen keyboard no longer keep the reader awake by themselves.
-- Silkscreen: Nearby stats sync, position sync and file transfer listen or look for another reader for up to 2 minutes, keep the reader awake only while an exchange runs, and switch the radio off on their result screens. Press Sync or Share, pick a found reader, or open the transfer again to restart it.
-- Silkscreen: shortcuts that start Wi-Fi or Nearby (sync progress, file transfer, Calibre, join network, hotspot, nearby position sync) do nothing while the battery reads at its cutoff.
-- Silkscreen: a front light with warm and cool strings now blends them for a warmth between the ends instead of picking one, once both strings have lit since the last reset (`-DSILKSCREEN_FRONTLIGHT_BLEND_HZ=0` in `frontlight_flags` keeps the fixed choice).
-- Silkscreen: the first warmth change after a wake that needs the light's other colour shows that colour for half a second while its string is checked, instead of going dark first; switching the light off or sleeping during the check waits for the light's power to settle before the colour changes.
-- Silkscreen: the battery percentage moves in 5% steps instead of 10% steps, estimated from the cell's voltage (the board has no fuel gauge) and cut down to a multiple of 5, with 100 shown from 98% up so a full cell resting just under 4.2 V reads 100%. A reading under 5% shows 0, and the battery icon's three bars now light at 15%, 45% and 75%. It reads a few percent low while the front light is on or the reader is busy, and high while charging. The `silkscreen-batlog` build keeps 1% steps. Other devices keep their readings.
-- Silkscreen: the Light Controls shortcut (Short Power, Long Power, a side button or a Quick Actions slot) is saved as a different value now, because upstream's Home/Reader shortcut took the one it used. A Light Controls shortcut saved by an earlier build reads as Home/Reader, which a unit with the touchscreen fitted now offers too, so it runs Home/Reader until you change it: choose Light Controls again in Settings > Controls or Quick Actions. The long-press Confirm and long-press Back values are unchanged.
 - SD fonts containing both BMP and supplementary Unicode ranges use less resident lookup-table memory, and TTF fonts validate faster while preserving font integrity checks.
 - English is the only built-in interface language. Other languages are included in a separate release download and installed through Language settings.
 - Display → Hide Battery % is replaced by the Battery option in each status bar's settings; existing choices carry over.
-- Home appears faster after waking, closing a book, or leaving a menu by reducing the number of screen refreshes.
-- Dictionary lookups and cover thumbnail generation respond sooner.
+- Home appears faster after waking, closing a book, or leaving a menu with fewer screen refreshes; dictionary lookups and cover thumbnail generation also respond sooner.
 - Index, open, and resume large EPUBs faster with larger SD writes, quicker SD font preparation (especially for CJK books), and faster chapter, image, and stylesheet discovery. Percentage jumps no longer scan every preceding chapter.
 - Monochrome covers and sleep images decode faster while preserving image quality. Large custom sleep and boot images skip rows that are not shown, and oversized boot images are dithered at screen size, matching sleep images.
 - Avoid writing reading-percentage caches while browsing Home, Library, or sleep screens.
@@ -261,14 +281,13 @@
 - Settings → System → KOReader Sync is now Sync Server, grouped into account, What to Sync, and Sync Options sections.
 - Reading Stats and Clippings sync stay off until you turn them on under What to Sync. Servers that cannot receive them are detected when you authenticate.
 - Rename sync actions to Sync Book and Sync Folder to reflect stats and clippings support, and File Transfer → Sync Stats to Nearby Stats Sync. Upload Stats becomes Sync Books and follows your What to Sync choices; the Reading Stats page's sync button uploads reading stats only.
-- Every sync result, including a successful single-book sync, lists overall stats, reading stats, and clippings as Done, OFF, or Not supported.
+- Every sync result, including a successful single-book sync, lists overall stats, reading stats, and clippings as Done, OFF, or Not supported. Single-book failures show the book title and identify which part failed.
 - Syncing from Reading Stats inside a book returns to that book afterwards instead of Home.
 - Use consistent labels for cover options, date/time syncing, shortcuts, and status messages, including "Loading..." across loading screens.
 - Sync Behavior's Ask every time is now Ask on conflicts: every sync uploads without asking when the server has no position for the book, reports Already synced when positions match, and asks only when they differ.
 - On CrossPoint Sync servers, each CrossInk reader now sends reading progress under its own device id instead of one shared id, so the server can tell your readers apart. Other KOSync servers still receive the shared id.
 - Changing Document Matching on the reader or the web settings page now warns first: books get new ids, so the next Sync Books or Sync Folder checks every book again.
 - Sync Books and Sync Folder stay on one screen with the current book, a progress bar, and the running counts, instead of flashing a screen for every book. Failed books no longer stop the sync: the final screen lists each one with what failed ("Progress sync failed", "Stats sync failed", or "Clippings sync failed") and why. Use Up and Down to scroll a long list. In Ask on conflicts, choices wait until every book is done and are then shown one after another.
-- Sync Book on a single book shows which part failed with the book's title underneath and a result line for its progress, reading stats, and clippings.
 - Reduce repeated SD reads when opening EPUBs, browsing Library rows, and preserving reading position through layout changes; reuse temporary TXT indexing scratch without retaining it while reading.
 - Exclude unused Arduino libraries and Bluetooth/Zigbee components from tuned firmware builds (adapted from Uri Tauber, CrossPoint #3857).
 - Install SD languages and hyphenation packs on PSRAM-equipped readers with small factory data partitions, including X4 Pro, using an SD cache loaded into PSRAM. Startup reuses an open cache file for sequential validation reads. The bootloader, partition table, and firmware slots remain unchanged.
@@ -285,6 +304,7 @@
 - Match Nearby Position Sync to the progress sync comparison design, with progress cards, bars, chapter details, and an Ahead badge.
 - Default to Incremental EPUB indexing on ESP32-S3 readers, while preserving saved global choices and per-book overrides.
 - Move dictionary definition pagination to the bottom right and add a tappable close icon at the top right on touch devices.
+- Release settings descriptors after use and allocate plugin job storage only when automation submits a job, leaving more heap available for reading and ordinary File Transfer. File Transfer now reserves two WebSocket connections (adapted from CrossPoint #4085 and #4288).
 
 ## [v1.6.1] - 2026-10-03
 

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 
 
@@ -227,9 +228,28 @@ def run_smoke(args: argparse.Namespace) -> int:
         temp_root = Path(temp_dir_name)
         simulator_book_path = prepare_fs(temp_root, book)
 
+        if args.custom_sleep_images:
+            # Small square with black/white halves: Fit needs centered margins,
+            # Crop must fill the viewport, and both must scale the source up.
+            size = 80
+            pixels = b"".join(bytes([0 if x < size // 2 else 255]) * 3 for x in range(size)) * size
+            header = struct.pack("<2sIHHIIIIHHIIIIII", b"BM", 54 + len(pixels), 0, 0, 54, 40,
+                                 size, size, 1, 24, 0, len(pixels), 0, 0, 0, 0)
+            (temp_root / "fs_" / "sleep-test.bmp").write_bytes(header + pixels)
+            (temp_root / "fs_" / "sleep-replacement.bmp").write_bytes(header + bytes(255 - b for b in pixels))
         if args.font_dir:
             shutil.copytree(Path(args.font_dir), temp_root / "fs_" / "fonts", dirs_exist_ok=True)
         env = os.environ.copy()
+        if args.touch_availability:
+            env["CROSSINK_SIMULATOR_SMOKE_TOUCH_AVAILABILITY"] = "1"
+        if args.sleep_screen_colors:
+            env["CROSSINK_SIMULATOR_SMOKE_SLEEP_SCREEN_COLORS"] = "1"
+        if args.sleep_screen_captures:
+            env["CROSSINK_SIMULATOR_SMOKE_STATUS_BAR_CAPTURES"] = str(Path(args.sleep_screen_captures).resolve())
+        if args.custom_sleep_images:
+            env["CROSSINK_SIMULATOR_SMOKE_CUSTOM_SLEEP_IMAGES"] = "1"
+            if args.about_captures:
+                env["CROSSINK_UPSTREAM_FEATURE_CAPTURES"] = str(Path(args.about_captures).resolve())
         if args.font_browser_return:
             env["CROSSINK_SIMULATOR_SMOKE_FONT_BROWSER_RETURN"] = "1"
             env["CROSSPOINT_SIM_SILENT_REBOOT_MAGIC"] = str(0xC1EAB007)
@@ -323,9 +343,34 @@ def run_smoke(args: argparse.Namespace) -> int:
             env["CROSSINK_SIMULATOR_SMOKE_FILENAME_FONT_ERROR"] = args.filename_font_error_family
         if args.filename_font_captures:
             env["CROSSINK_SIMULATOR_SMOKE_STATUS_BAR_CAPTURES"] = str(Path(args.filename_font_captures).resolve())
-        if args.screen_calibration:
+        if args.screen_calibration or args.theme_calibration:
             env["CROSSINK_SIMULATOR_SMOKE_CALIBRATION"] = "1"
             env["CROSSINK_CALIBRATION_PATH"] = str(temp_root / "device-calibration.nvs")
+        if args.theme_calibration:
+            # Add a real cover to the disposable book so this mode exercises
+            # thumbnail generation as well as the injected pixel-pattern artwork.
+            target = temp_root / "fs_" / simulator_book_path.lstrip("/")
+            with zipfile.ZipFile(target) as archive:
+                entries = [(info, archive.read(info)) for info in archive.infolist()]
+            width, height = 300, 450
+            raw = b"".join(b"\0" + bytes([y * 255 // (height - 1)]) * width for y in range(height))
+            def png_chunk(kind: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+            png = (b"\x89PNG\r\n\x1a\n" +
+                   png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)) +
+                   png_chunk(b"IDAT", zlib.compress(raw)) + png_chunk(b"IEND", b""))
+            with zipfile.ZipFile(target, "w") as archive:
+                for info, data in entries:
+                    if info.filename.endswith(".opf"):
+                        text = data.decode("utf-8").replace("cover-image", "")
+                        text = re.sub(r'<meta\b[^>]*name=[\'"]cover[\'"][^>]*/>', "", text)
+                        text = text.replace("</metadata>", '<meta name="cover" content="dashboard-cover"/></metadata>')
+                        text = text.replace("</manifest>", '<item id="dashboard-cover" href="dashboard-cover.png" '
+                                            'media-type="image/png" properties="cover-image"/></manifest>')
+                        data = text.encode("utf-8")
+                        archive.writestr(str(Path(info.filename).parent / "dashboard-cover.png"), png)
+                    archive.writestr(info, data)
+            env["CROSSINK_SIMULATOR_SMOKE_THEME_CALIBRATION"] = "1"
         if args.status_bar_lifecycle:
             env["CROSSINK_SIMULATOR_SMOKE_STATUS_BAR_LIFECYCLE"] = "1"
         if args.chapter_percentage:
@@ -392,6 +437,8 @@ def run_smoke(args: argparse.Namespace) -> int:
             env["CROSSINK_SIMULATOR_SMOKE_FILE_BROWSER_SYNC_RETURN"] = "1"
         if args.file_browser_sync_return:
             env["CROSSINK_SIMULATOR_SMOKE_FILE_BROWSER_SYNC_RETURN"] = "1"
+        if args.reader_top_drawer:
+            env["CROSSINK_SIMULATOR_SMOKE_READER_TOP_DRAWER"] = "1"
         if args.frontlight_sync:
             env["CROSSINK_SIMULATOR_SMOKE_FRONTLIGHT_SYNC"] = "1"
         if args.frontlight_layout:
@@ -406,6 +453,8 @@ def run_smoke(args: argparse.Namespace) -> int:
             env["CROSSINK_SIMULATOR_SMOKE_SUPPORT_EXPORT"] = "1"
         if args.bookmarks:
             env["CROSSINK_SIMULATOR_SMOKE_BOOKMARKS"] = "1"
+        if args.clipping_metadata:
+            env["CROSSINK_SIMULATOR_SMOKE_CLIPPING_METADATA"] = "1"
         if args.about:
             env["CROSSINK_SIMULATOR_SMOKE_ABOUT"] = "1"
         if args.release_notes:
@@ -415,6 +464,10 @@ def run_smoke(args: argparse.Namespace) -> int:
         if args.sync_server_captures:
             env["CROSSINK_SIMULATOR_SMOKE_STATUS_BAR_CAPTURES"] = str(Path(args.sync_server_captures).resolve())
             env["CROSSINK_SIMULATOR_SMOKE_SYNC_SERVER_CAPTURES"] = "1"
+        if args.settings_back:
+            env["CROSSINK_SIMULATOR_SMOKE_SETTINGS_BACK"] = "1"
+        if args.interval_layout:
+            env["CROSSINK_SIMULATOR_SMOKE_INTERVAL_LAYOUT"] = "1"
         if args.menu_orientation:
             env["CROSSINK_SIMULATOR_SMOKE_MENU_ORIENTATION"] = "1"
         if args.home_swipe:
@@ -467,12 +520,24 @@ def run_smoke(args: argparse.Namespace) -> int:
         print("Simulator did not complete Wi-Fi transmit-power checks", file=sys.stderr)
         return 2
 
+    if args.settings_back and "Simulator smoke test passed: settings back zones" not in proc.stdout:
+        print("Simulator did not complete the Settings back-zone checks", file=sys.stderr)
+        return 2
+
+    if args.interval_layout and "Simulator smoke test passed: interval layout" not in proc.stdout:
+        print("Simulator did not complete the interval layout checks", file=sys.stderr)
+        return 2
+
     if args.menu_orientation and "Simulator smoke test passed: menu orientation" not in proc.stdout:
         print("Simulator did not complete the menu orientation checks", file=sys.stderr)
         return 2
 
     if args.release_notes and "Simulator smoke test passed: release notes" not in proc.stdout:
         print("Simulator did not complete the release notes checks", file=sys.stderr)
+        return 2
+
+    if args.clipping_metadata and "Simulator smoke test passed: clipping metadata" not in proc.stdout:
+        print("Simulator did not complete clipping metadata checks", file=sys.stderr)
         return 2
 
     if args.clipping_selection and "Simulator smoke test passed: touch clipping actions" not in proc.stdout:
@@ -522,6 +587,10 @@ def run_smoke(args: argparse.Namespace) -> int:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--touch-availability", action="store_true", help="Check Home redraws after delayed touch startup and hardware loss")
+    parser.add_argument("--sleep-screen-colors", action="store_true", help="Check retained sleep screen colors, Dark Mode preference and default fallback")
+    parser.add_argument("--sleep-screen-captures", help="Directory for Page Overlay display-color captures (PGM)")
+    parser.add_argument("--custom-sleep-images", action="store_true", help="Check custom BMP Fit/Crop, orientation and cached redraws; captures via --about-captures")
     parser.add_argument("--dictionary-hints", action="store_true", help="Check dictionary hints preserve surrounding book pixels and clear old labels")
     parser.add_argument("--unicode-spaces", action="store_true", help="Check native Unicode spacing metrics and blank normal, rotated and scaled rendering")
     parser.add_argument("--factory-flash", action="store_true",
@@ -536,6 +605,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--chapter-percentage", action="store_true", help="Check chapter percentage slot selection, removal, reload and rendered formats")
     parser.add_argument("--centered-status-bar", action="store_true", help="Check Center Status Bar and Separator rows, popups and persistence")
     parser.add_argument("--status-bar-feature", action="store_true", help="Check status bar visibility, independent sizes, disk reload and rendered theme/orientation matrix")
+    parser.add_argument("--theme-calibration", action="store_true", help="Check Minimal/Dashboard home and sleep artwork against calibrated bounds")
     parser.add_argument("--screen-calibration", action="store_true", help="Check screen calibration button/touch editing, save, cancel, reset and rotations")
     parser.add_argument("--receive-folder", action="store_true", help="Check receive folder selection, navigation and cancellation")
     parser.add_argument("--receive-folder-captures", help="Directory for receive folder picker framebuffer captures (PGM)")
@@ -572,16 +642,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--theme", choices=sorted(THEMES), help="UI theme to use during the smoke test")
     parser.add_argument("--context-menu-sync-return", choices=["file-browser", "library"], help="Check context-menu sync return across network reboots")
     parser.add_argument("--file-browser-sync-return", action="store_true", help="Check browser sync return across network reboots")
+    parser.add_argument("--reader-top-drawer", action="store_true", help="Check capability-based reader top drawer, details/light controls, dismissal, bottom menu and Home action")
     parser.add_argument("--frontlight-sync", action="store_true", help="Check frontlight sync outside the reader with stats enabled and disabled (X4 Pro)")
     parser.add_argument("--frontlight-layout", action="store_true", help="Check frontlight drawer bounds, handle swipes/taps, reader return and explicit Home across scales, orientations and themes (X4 Pro)")
     parser.add_argument("--frontlight-captures", help="Directory for frontlight layout framebuffer captures (PGM)")
     parser.add_argument("--opds-catalog", action="store_true", help="Check OPDS catalog release and download return flows")
     parser.add_argument("--support-export", action="store_true", help="Check support export privacy, scopes, cancellation and failure preservation")
     parser.add_argument("--bookmarks", action="store_true", help="Check long bookmark lists from Home and the reader, scrolling, deletion and jumps; captures via --about-captures")
+    parser.add_argument("--clipping-metadata", action="store_true", help="Check finished-book metadata migration, blank saved-book recovery and filename fallback; captures via --about-captures")
     parser.add_argument("--about", action="store_true", help="Check About navigation, paging and read-only snapshots across scales/orientations")
     parser.add_argument("--release-notes", action="store_true", help="Check the one-time What's New screen (Download, Update, touch Later vs swipe, landscape hints) and the Settings Release Notes entry; captures via --about-captures")
     parser.add_argument("--about-captures", help="Directory for About framebuffer captures (PGM)")
     parser.add_argument("--sync-server-captures", help="Directory for Sync Server settings captures (PGM)")
+    parser.add_argument("--settings-back", action="store_true", help="Check consistent back headers, tap targets and navigation across screens, themes, orientations and sizes (touch profiles)")
+    parser.add_argument("--interval-layout", action="store_true", help="Check interval picker spacing and touch targets in all rotations and UI scales; captures via --about-captures")
     parser.add_argument("--menu-orientation", action="store_true", help="Check physical menu labels/actions in all rotations independently of reader preferences; captures via --about-captures")
     parser.add_argument("--home-swipe", action="store_true", help="Check bottom-edge Home swipes, ordinary list swipes, and reader menu gestures on touch devices")
     parser.add_argument("--home-themes", action="store_true", help="Compare drawer theme changes with fresh Home renders (X4 Pro)")
@@ -589,6 +663,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--window", dest="headless", action="store_false", help="Show the SDL window instead of using dummy video")
     parser.set_defaults(build=True, headless=True)
     args = parser.parse_args()
+    if args.touch_availability and args.env not in ("sticky-simulator", "x4-pro-simulator"):
+        parser.error("--touch-availability requires a touch simulator")
+    if args.settings_back and args.env not in ("x4-pro-simulator", "sticky-simulator"):
+        parser.error("--settings-back requires a touch simulator profile")
     if args.font_browser_return and (not args.font_dir or not args.font_family):
         parser.error("--font-browser-return requires --font-dir and --font-family")
     if args.reader_font_layout and (args.env != "x4-pro-simulator" or not args.font_dir or not args.font_family):

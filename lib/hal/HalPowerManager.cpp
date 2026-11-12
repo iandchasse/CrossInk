@@ -28,7 +28,6 @@
 #endif
 
 #if FREEINK_DEVICE_PICCO
-#include <HalFrontlight.h>
 #include <driver/gpio.h>
 #include <esp_attr.h>
 #include <esp_rtc_time.h>
@@ -242,7 +241,8 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio) const {
 #else
   // CrossInk's own sleep sequence. scripts/check_sleep_wake_sources.py allows
   // its direct wake and sleep calls only here, outside the SDK power-policy path.
-#if FREEINK_DEVICE_PICCO
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
+  // The light and touch share I2C. Turn the light off before touch releases it.
   Frontlight.setOn(false);
   if (!gpio.prepareForDeepSleep()) LOG_ERR("PWR", "Touch sleep preparation failed");
 #endif
@@ -590,7 +590,7 @@ static_assert(silkscreenShownPercentHolds(), "multiples of 5, truncating, 100 fr
 #endif
 
 #if FREEINK_DEVICE_PICCO && !FREEINK_DEVICE_SILKSCREEN
-bool HalPowerManager::holdWhileUsbPowered(HalGPIO& gpio) const {
+bool HalPowerManager::holdWhileUsbPowered(HalGPIO& gpio, void (*onStatus)(void*, uint16_t), void* context) const {
   if (!gpio.isUsbConnected()) return false;
   disableWiFiBeforeDeepSleep();
   const auto powerPin = static_cast<gpio_num_t>(BoardConfig::ACTIVE.input.power);
@@ -603,7 +603,18 @@ bool HalPowerManager::holdWhileUsbPowered(HalGPIO& gpio) const {
   // Ignore the press that requested sleep. Picco Power is active-low.
   while (digitalRead(powerPin) == LOW) delay(10);
   LOG_INF("PWR", "USB power present, holding sleep screen");
+  unsigned long lastStatusMs = 0;
+  int lastPercent = -1;
   while (gpio.isUsbConnected()) {
+    const auto now = millis();
+    if (onStatus && (lastPercent < 0 || now - lastStatusMs >= BATTERY_POLL_MS)) {
+      lastStatusMs = now;
+      const uint16_t percent = getBatteryPercentage();
+      if (percent != lastPercent) {
+        lastPercent = percent;
+        onStatus(context, percent);
+      }
+    }
     if (canLightSleep) {
       esp_sleep_enable_timer_wakeup(30ULL * 1000 * 1000);
       gpio_wakeup_enable(powerPin, GPIO_INTR_LOW_LEVEL);
