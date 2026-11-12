@@ -1,3 +1,4 @@
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <KOReaderCredentialStore.h>
 #include <Memory.h>
@@ -14,6 +15,7 @@ constexpr size_t LIMIT = 26624;
 class ClippingDownloadTransport : public ::testing::Test {
  protected:
   void SetUp() override {
+    powerManager.cutoff = false;
     failBookmarkRenameFrom.clear();
     testCredentials.support = SyncServerSupport::UNSUPPORTED;
     testHttp = {};
@@ -119,6 +121,14 @@ TEST_F(ClippingDownloadTransport, StreamsMaximumResponseWithC3MemoryHeadroom) {
   EXPECT_EQ(client.get("/clippings", PATH, LIMIT), Result::Ok);
   EXPECT_EQ(testHttp.streamedRequests, 1U);
   EXPECT_EQ(Storage.files.at(PATH), testHttp.body);
+}
+
+TEST_F(ClippingDownloadTransport, LowBatteryStopsBeforeWritingDownload) {
+  powerManager.cutoff = true;
+  StatsUploadClient client;
+  EXPECT_EQ(client.get("/clippings", PATH, LIMIT), Result::Network);
+  EXPECT_EQ(testHttp.streamedRequests, 0U);
+  EXPECT_FALSE(Storage.files.contains(PATH));
 }
 
 TEST_F(ClippingDownloadTransport, RejectsOversizeAndIncompleteBodies) {

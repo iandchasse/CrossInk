@@ -1,3 +1,4 @@
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <SecureHttpClient.h>
 #include <gtest/gtest.h>
@@ -28,6 +29,7 @@ class ProgressSync : public ::testing::Test {
   std::vector<KOReaderProgressChange> changes;
   Client::ChangesPage result;
   void SetUp() override {
+    powerManager.cutoff = false;
     testHttp = {};
     ESP = {};
     Storage.files.clear();
@@ -52,6 +54,14 @@ TEST_F(ProgressSync, ParsesAfterTlsClosesAndAcceptsLargerThanSoftServerBudget) {
   ASSERT_EQ(changes.size(), 1U);
   EXPECT_EQ(changes[0].progress.size(), 9000U);
   EXPECT_EQ(result.cursor, 101U);
+}
+
+TEST_F(ProgressSync, LowBatteryStopsBeforeFetchingChanges) {
+  powerManager.cutoff = true;
+  testHttp.replies = {{page()}};
+  EXPECT_EQ(pull(), Client::NETWORK_ERROR);
+  EXPECT_TRUE(testHttp.urls.empty());
+  EXPECT_TRUE(changes.empty());
 }
 
 TEST_F(ProgressSync, FragmentedHeapAdmissionMatchesRsaWorkspace) {

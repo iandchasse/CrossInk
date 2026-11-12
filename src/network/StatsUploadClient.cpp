@@ -11,8 +11,6 @@
 #include <SecureHttpClient.h>
 #include <SyncLog.h>
 #include <mbedtls/base64.h>
-#ifndef SIMULATOR
-#endif
 
 #include <cstdio>
 #include <cstring>
@@ -51,8 +49,8 @@ int sendFileBody(HttpClient& http, FsFile& source, const Receive& receive, bool&
     const int count = file.read(data, length);
     return count < 0 ? 0 : static_cast<size_t>(count);
   };
-  if constexpr (requires { http.sendRequestStream("PUT", source.size(), read, &source, receive); }) {
-    return http.sendRequestStream("PUT", source.size(), read, &source, receive);
+  if constexpr (requires { http.sendRequestStream("PUT", source.size(), read, &source, receive, stoppedAtCutoff); }) {
+    return http.sendRequestStream("PUT", source.size(), read, &source, receive, stoppedAtCutoff);
   } else {
     // Upstream SDK accepts only a contiguous request body. This upload-scoped
     // buffer prefers PSRAM; C3 must retain the normal TLS headroom throughout.
