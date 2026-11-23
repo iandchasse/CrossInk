@@ -529,19 +529,19 @@ void ActivityManager::renderTaskLoop() {
       language_benchmark::beginFrame(currentActivity->name.c_str());
 #endif
       mappedInput.setMenuMode(currentActivity->usesMenuButtonOrientation());
+#if FREEINK_DEVICE_PICCO && CROSSINK_BATTERY_DIAG_LOG
+      BatteryDiagnosticLog::beginDisplayFrame();
+#endif
 #if FREEINK_CAP_POWER_POLICY
       // The watchdog's clock starts here, with the lock held: time spent waiting for it is not rendering.
       renderwatchdog::beginRender(currentActivity->name.c_str());
 #endif
-#if FREEINK_DEVICE_PICCO && CROSSINK_BATTERY_DIAG_LOG
-      BatteryDiagnosticLog::beginDisplayFrame();
-#endif
       currentActivity->render(std::move(lock));
-#if FREEINK_DEVICE_PICCO && CROSSINK_BATTERY_DIAG_LOG
-      BatteryDiagnosticLog::finishDisplayFrame();
-#endif
 #if FREEINK_CAP_POWER_POLICY
       renderwatchdog::endRender();
+#endif
+#if FREEINK_DEVICE_PICCO && CROSSINK_BATTERY_DIAG_LOG
+      BatteryDiagnosticLog::finishDisplayFrame();
 #endif
 #if defined(CROSSINK_LANGUAGE_BENCHMARK)
       language_benchmark::endFrame();
