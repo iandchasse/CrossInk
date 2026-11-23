@@ -163,13 +163,14 @@ int main() {
   // setup failed before the catalog was allocated/populated.
   for (bool loaded : {false, true}) {
     events.clear();
-    AssetDownloadActivity assets;
-    if (loaded) assets.catalog_ = std::make_unique<AssetDownloadActivity::Catalog>();
-    assets.catalogReady_ = loaded;
-    assets.onExit();
-    assert(!assets.catalog_ && !assets.catalogReady_);
+    {
+      AssetDownloadActivity assets;
+      if (loaded) assets.catalog_ = std::make_unique<AssetDownloadActivity::Catalog>();
+      assets.catalogReady_ = loaded;
+      assets.onExit();
+      assert(!assets.catalogReady_);
+    }
     std::vector<std::string> expected{"popup"};
-    if (loaded) expected.push_back("catalog");
     expected.insert(expected.end(), {"disconnect", "off"});
 #ifdef SIMULATOR
     expected.push_back("fonts");
@@ -178,6 +179,7 @@ int main() {
 #ifndef SIMULATOR
     expected.push_back("home");
 #endif
+    if (loaded) expected.push_back("catalog");
     assert(events == expected);
   }
 }

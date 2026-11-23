@@ -124,6 +124,7 @@ def run(cxx, arduinojson):
         subprocess.run([cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror',
                         '-I', str(HERE / 'stubs'), '-I', str(ROOT / 'lib/hal'),
                         '-I', str(ROOT), '-I', arduinojson, str(source),
+                        '-I', str(ROOT / 'freeink-sdk/libs/hardware/FrontlightManager/include'),
                         str(ROOT / 'lib/hal/HalFrontlight.cpp'), '-o', str(binary)], check=True)
         header = (ROOT / 'src/CrossPointSettings.h').read_text()
         # Resolve persisted enum IDs from the actual declaration instead of UI positions.
