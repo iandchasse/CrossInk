@@ -10,7 +10,7 @@ ABORT = SOURCE[SOURCE.index("bool transferAborted("):SOURCE.index("bool writeRaw
 OUTPUT = SOURCE[SOURCE.index("bool writeRaw("):SOURCE.index("uint32_t readLe32(")]
 INPUT = SOURCE[SOURCE.index("bool readExact("):SOURCE.index("bool readPath(")]
 SIZE_OUTPUT = SOURCE[SOURCE.index("bool writeLe32("):SOURCE.index("bool readExact(")]
-DOWNLOAD = SOURCE[SOURCE.index("void handleRead("):SOURCE.index("void handleCommand(")]
+DOWNLOAD = SOURCE[SOURCE.index("void handleRead("):SOURCE.index("// JSON is framed")]
 
 HARNESS = r'''
 #include <algorithm>

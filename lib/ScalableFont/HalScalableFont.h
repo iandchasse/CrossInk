@@ -1,5 +1,6 @@
 #pragma once
 #if CROSSINK_SCALABLE_FONTS
+#include <ComplexShaper.h>
 #include <EpdFontFamily.h>
 #include <FtFont.h>
 #include <HalStorage.h>
@@ -31,6 +32,22 @@ class ScalableFontAccess {
 // existing 2-bit and fractional-metric conventions. Call under RenderLock.
 class HalScalableFont {
  public:
+  // Optional rasterization may fill empty slots, never evict visible-page pixels.
+  // Hold the render lock for the lifetime of this scope.
+  class IdlePrewarmScope {
+   public:
+    IdlePrewarmScope();
+    ~IdlePrewarmScope();
+    IdlePrewarmScope(const IdlePrewarmScope&) = delete;
+    IdlePrewarmScope& operator=(const IdlePrewarmScope&) = delete;
+
+   private:
+    ScalableFontAccess access_;
+    bool previous_;
+  };
+  enum class BitmapPreparation { Ready, Skipped, Failed };
+  // Under IdlePrewarmScope: refusal is expected cache pressure, not a font error.
+  static BitmapPreparation prepareIdleBitmap(const EpdFontData* data, const EpdGlyph* glyph);
   static constexpr size_t MaxFileBytes = 2 * 1024 * 1024;
   static constexpr size_t MaxFilenameFileBytes = 32 * 1024 * 1024;
   static constexpr size_t MaxFamilyBytes = 6 * 1024 * 1024;
@@ -82,12 +99,17 @@ class HalScalableFont {
     // Returned metrics survive subsequent lookups in the same draw operation.
     EpdGlyph glyphs[32]{};
     uint8_t cursor = 0;
+    std::unique_ptr<ComplexShaper> shaper;
   };
   static const EpdGlyph* glyph(void* ctx, uint32_t cp);
   static const uint8_t* bitmap(void* ctx, const EpdGlyph* glyph);
   static bool covers(void* ctx, uint32_t cp);
   static int8_t kerning(void* ctx, uint32_t left, uint32_t right);
   static uint32_t ligature(void* ctx, uint32_t left, uint32_t right);
+  static bool shape(void* ctx, const char* text, std::string* out);
+  static int32_t shapingAdvance(void* ctx, uint32_t glyph);
+  static uint8_t* loadShapingTable(void* ctx, uint32_t tag, uint32_t* length);
+  bool readSource(size_t offset, uint8_t* buffer, size_t count);
   static unsigned long streamRead(void* ctx, unsigned long offset, unsigned char* buffer, unsigned long count);
   static constexpr size_t StreamWindowBytes = 1024;
   static constexpr size_t StreamWindowCount = 4;
@@ -125,6 +147,9 @@ class HalScalableFont {
   StreamWindow streamWindows_[StreamWindowCount]{};
   size_t nextStreamWindow_ = 0;
   bool streamed_ = false;
+  bool drawsIndic_ = false;
+  const uint8_t* sourceBytes_ = nullptr;
+  size_t sourceSize_ = 0;
   // Declared last so it releases borrowed bytes/the stream before their owners.
   freeink::font::FtFont font_;
 };

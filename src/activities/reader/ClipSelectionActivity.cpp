@@ -13,6 +13,7 @@
 #include "ClipSelectionPaging.h"
 #include "DeviceCapabilities.h"
 #include "MappedInputManager.h"
+#include "ReaderRuling.h"
 #include "ReaderUtils.h"
 #include "activities/ActivityResult.h"
 #include "clippings/ClipTextBuilder.h"
@@ -433,8 +434,8 @@ bool ClipSelectionActivity::hasTextBuildMemory(const int from, const int to, con
   const auto budget = ClipTextBuilder::allocationBudget(wordStore, readingOrder.data(), from, to, tableSelection);
   const auto heap = MemoryBudget::snapshot();
   if (budget.fits(heap.freeHeap, heap.maxAllocHeap)) return true;
-  LOG_ERR("CLIP", "Low heap assembling selection (%u free, %u largest; %u text + %u temporary)", heap.freeHeap,
-          heap.maxAllocHeap, static_cast<unsigned>(budget.textCapacity), static_cast<unsigned>(budget.temporaryBytes));
+  LOG_ERR("CLIP", "Low heap assembling selection (%u free, %u largest; %u text)", heap.freeHeap, heap.maxAllocHeap,
+          static_cast<unsigned>(budget.textCapacity));
   return false;
 }
 
@@ -589,6 +590,12 @@ bool ClipSelectionActivity::switchToPage(const int pageIdx) {
     page->prepareImageCaches();
   }
 
+  const auto drawPage = [&]() {
+    renderer.clearScreen(ReaderUtils::readerBackgroundColor());
+    page->renderText(renderer, renderFontId, marginLeft, marginTop, ReaderUtils::readerForegroundBlack());
+    ReaderRuling::drawSelectionPage(renderer, *page, renderFontId, marginLeft, marginTop);
+    page->renderImages(renderer, renderFontId, marginLeft, marginTop, ReaderUtils::readerForegroundBlack());
+  };
   if (auto* fcm = renderer.getFontCacheManager()) {
     bool renderWithFallback = false;
     {
@@ -598,20 +605,17 @@ bool ClipSelectionActivity::switchToPage(const int pageIdx) {
         useFallbackFont("page prewarm");
         renderWithFallback = true;
       } else {
-        renderer.clearScreen(ReaderUtils::readerBackgroundColor());
-        page->render(renderer, renderFontId, marginLeft, marginTop, ReaderUtils::readerForegroundBlack());
+        drawPage();
       }
     }
     if (renderWithFallback) {
       auto fallbackScope = fcm->createPrewarmScope();
       page->renderText(renderer, renderFontId, marginLeft, marginTop, ReaderUtils::readerForegroundBlack());
       fallbackScope.endScanAndPrewarm();
-      renderer.clearScreen(ReaderUtils::readerBackgroundColor());
-      page->render(renderer, renderFontId, marginLeft, marginTop, ReaderUtils::readerForegroundBlack());
+      drawPage();
     }
   } else {
-    renderer.clearScreen(ReaderUtils::readerBackgroundColor());
-    page->render(renderer, renderFontId, marginLeft, marginTop, ReaderUtils::readerForegroundBlack());
+    drawPage();
   }
 
   // The rendered page is now in the framebuffer, so its deserialized objects

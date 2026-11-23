@@ -13,41 +13,17 @@
 #include "../../../ScalableFont/ScalableFontSizing.h"
 
 namespace {
+static_assert(ScalableContentMaxPointSize < TextBlock::BACKGROUND_SPACE);
 
 constexpr uint16_t MAX_WORDS_PER_TEXT_BLOCK = 512;
 
 uint16_t measureBackgroundWidth(const GfxRenderer& renderer, const int fontId, const char* word,
-                                const EpdFontFamily::Style style, const int8_t characterSpacing) {
+                                const EpdFontFamily::Style style, const int8_t characterSpacing, const char* display) {
   if (word[0] == ' ' && word[1] == '\0') {
     return renderer.getSpaceWidth(fontId, style);
   }
-  return static_cast<uint16_t>(std::max(0, renderer.getTextAdvanceX(fontId, word, style, 0, characterSpacing)));
-}
-
-bool isWhitespaceOnlyBackgroundToken(const char* word) {
-  if (!word || *word == '\0') {
-    return false;
-  }
-
-  for (size_t i = 0; word[i] != '\0';) {
-    const auto c = static_cast<uint8_t>(word[i]);
-    if (c == ' ' || c == '\r' || c == '\n' || c == '\t') {
-      ++i;
-      continue;
-    }
-    if (c == 0xC2 && word[i + 1] != '\0' && static_cast<uint8_t>(word[i + 1]) == 0xA0) {
-      i += 2;
-      continue;
-    }
-    if (c == 0xE2 && word[i + 1] != '\0' && word[i + 2] != '\0' && static_cast<uint8_t>(word[i + 1]) == 0x80 &&
-        static_cast<uint8_t>(word[i + 2]) == 0xAF) {
-      i += 3;
-      continue;
-    }
-    return false;
-  }
-
-  return true;
+  return static_cast<uint16_t>(
+      std::max(0, renderer.getTextAdvanceX(fontId, word, style, 0, characterSpacing, display)));
 }
 
 bool hasSyntheticIndentPrefix(const char* word, const uint16_t len) {
@@ -123,7 +99,8 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
                      const std::vector<uint8_t>& wordFlags, const std::vector<bool>& wordHasSpaceBefore,
                      const BlockStyle& blockStyle, std::vector<std::string> rubyTexts,
                      const std::vector<uint8_t>& wordSizes, const char* initialLetter, const int8_t characterSpacing,
-                     const std::vector<uint32_t>& fontFamilies, const std::vector<SourceRange>& sourceRanges)
+                     const std::vector<uint32_t>& fontFamilies, const std::vector<SourceRange>& sourceRanges,
+                     const std::vector<std::string>& display)
     : blockStyle(blockStyle), characterSpacing(characterSpacing), rubyTexts(std::move(rubyTexts)) {
   // A ruby-less line needs no per-word ruby vector. ParsedText passes one for
   // every extracted line once a book contains any ruby, so free all-empty
@@ -192,7 +169,18 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
     return;
   }
 
+  if (!display.empty() && display.size() != words.size()) {
+    LOG_ERR("TXB", "Display form count differs from word count");
+    isValid = false;
+    return;
+  }
   size_t totalText = initialLetterBytes;
+  for (const auto& form : display) {
+    if (!form.empty()) {
+      displayPresent = true;
+      totalText += form.size() + 1;
+    }
+  }
   for (const auto& word : words) {
     totalText += word.size() + 1;
   }
@@ -246,6 +234,11 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
     memcpy(text + off, words[i].data(), words[i].size());
     off += static_cast<uint16_t>(words[i].size());
     text[off++] = '\0';
+    if (displayPresent && !display[i].empty()) {
+      const auto bytes = display[i].size() + 1;
+      memcpy(text + off, display[i].c_str(), bytes);
+      off += bytes;
+    }
   }
   if (focusPresent) {
     auto* runOffset = const_cast<uint16_t*>(focusRunOffsetArr);
@@ -325,153 +318,227 @@ int TextBlock::resolvedFontId(const GfxRenderer& renderer, const int fontId) con
 
 void TextBlock::render(const GfxRenderer& renderer, int fontId, const int x, const int y,
                        const bool foregroundBlack) const {
+  renderOrMeasure(renderer, fontId, x, y, foregroundBlack, nullptr);
+}
+
+RuledLineLayout TextBlock::ruledLayout(const GfxRenderer& renderer, int fontId, int requested) const {
+  RuledLineLayout::Ink ink;
+  renderOrMeasure(renderer, fontId, 0, 0, true, &ink);
+  const int baseFont = resolvedFontId(renderer, fontId);
+  int referenceFont = baseFont;
+  if (numWords && (wordSizesPresent || wordFamilies)) {
+    // An entire row can use an inline publisher face. Mixed runs share the
+    // paragraph baseline and use its regular face as their reference.
+    referenceFont = wordFontId(renderer, baseFont, 0);
+    for (uint16_t i = 1; i < numWords && referenceFont != baseFont; ++i) {
+      if (wordFontId(renderer, baseFont, i) != referenceFont) referenceFont = baseFont;
+    }
+  }
+  const int fontTop = baselineOffset(maxAscender(renderer, baseFont), renderer.getFontAscenderSize(referenceFont),
+                                     EpdFontFamily::REGULAR);
+  return RuledLineLayout::center(renderer, referenceFont, requested, ink, fontTop);
+}
+
+void TextBlock::renderOrMeasure(const GfxRenderer& renderer, int fontId, const int x, const int y,
+                                const bool foregroundBlack, RuledLineLayout::Ink* ink) const {
   if (!isValid) {
     LOG_ERR("TXB", "Render skipped: invalid block");
     return;
   }
 
+  const auto drawText = [&](int id, int left, int top, const char* text, bool black, EpdFontFamily::Style style,
+                            BidiUtils::BidiBaseDir dir, int8_t spacing, const char* display = nullptr) {
+    if (ink) {
+      const auto bounds = renderer.getTextVerticalBounds(id, text, style, dir, spacing, display);
+      ink->include(top + bounds.top, top + bounds.bottom);
+      ink->observeText(text);
+    } else {
+      renderer.drawText(id, left, top, text, black, style, dir, spacing, display);
+    }
+  };
+  const bool scanning = !ink && renderer.isFontCacheScanning();
+  const auto generation = scanning || ink ? 0 : renderer.textCullGeneration();
+  const bool cached = generation && stripBoundsGeneration == generation && stripBoundsX == x && stripBoundsY == y &&
+                      stripBoundsFont == fontId;
+  const int stripTop = renderer.getWriteOriginY();
+  const int stripEnd = stripTop + renderer.getWriteRows();
+  const auto groupIntersects = [&](uint16_t group) {
+    return stripBounds[group][0] < stripBounds[group][1] && stripBounds[group][1] > stripTop &&
+           stripBounds[group][0] < stripEnd;
+  };
+  if (cached) {
+    bool visible = false;
+    for (uint16_t group = 0; group < STRIP_GROUPS; ++group) visible |= groupIntersects(group);
+    if (!visible) return;
+  }
+  const bool collectBounds = generation && !cached;
+  if (collectBounds) {
+    stripBoundsX = x;
+    stripBoundsY = y;
+    stripBoundsFont = fontId;
+  }
   fontId = resolvedFontId(renderer, fontId);
-  const bool scanning = renderer.isFontCacheScanning();
   const int baseFont = fontId;
   const int baseline = maxAscender(renderer, baseFont);
-  for (uint16_t i = 0; i < numWords; i++) {
-    fontId = wordFontId(renderer, baseFont, i);
-    const int ascender = renderer.getFontAscenderSize(fontId);
-    const char* word = visibleWordText(i);
-    const uint16_t wordLen = visibleWordTextLen(i);
-    const int wordX = wordXpos(i) + x;
-    const EpdFontFamily::Style currentStyle = wordStyle(i);
-    const uint8_t boundary = focusBoundary(i);
-    const auto baseDir =
-        static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
+  const uint16_t groups = generation ? STRIP_GROUPS : 1;
+  const uint16_t groupSize = (numWords + groups - 1) / groups;
+  for (uint16_t group = 0; group < groups; ++group) {
+    if (cached && !groupIntersects(group)) continue;
+    int bounds[2];
+    if (collectBounds) renderer.beginTextBounds(bounds);
+    const uint16_t end = std::min<int>(numWords, (group + 1) * groupSize);
+    for (uint16_t i = group * groupSize; i < end; i++) {
+      fontId = wordFontId(renderer, baseFont, i);
+      const int ascender = renderer.getFontAscenderSize(fontId);
+      const char* word = visibleWordText(i);
+      const uint16_t wordLen = visibleWordTextLen(i);
+      const int wordX = wordXpos(i) + x;
+      const EpdFontFamily::Style currentStyle = wordStyle(i);
+      const uint8_t boundary = focusBoundary(i);
+      const auto baseDir =
+          static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
 
-    if ((wordFlags(i) & WORD_FLAG_BACKGROUND_BLACK) != 0 && isWhitespaceOnlyBackgroundToken(word)) {
-      const uint16_t backgroundWidth = measureBackgroundWidth(renderer, fontId, word, currentStyle, characterSpacing);
-      if (backgroundWidth > 0) {
-        renderer.fillRect(wordX, y, backgroundWidth, renderer.getFontAscenderSize(fontId), true);
-      }
-    }
-
-    const int wordY = y + baselineOffset(baseline, ascender, currentStyle);
-
-    if (boundary > 0) {
       const auto boldStyle = static_cast<EpdFontFamily::Style>(currentStyle | EpdFontFamily::BOLD);
       char boldBuf[40];
-      const size_t boldLen =
-          std::min<size_t>({static_cast<size_t>(boundary), static_cast<size_t>(wordLen), sizeof(boldBuf) - 1});
-      memcpy(boldBuf, word, boldLen);
-      boldBuf[boldLen] = '\0';
-      const int secondRunX = wordX + focusRunOffset(i);
-      if (baseDir == BidiUtils::BidiBaseDir::RTL) {
-        renderer.drawText(fontId, wordX, wordY, word + boldLen, foregroundBlack, currentStyle, baseDir,
-                          characterSpacing);
-        renderer.drawText(fontId, secondRunX, wordY, boldBuf, foregroundBlack, boldStyle, baseDir, characterSpacing);
-      } else {
-        renderer.drawText(fontId, wordX, wordY, boldBuf, foregroundBlack, boldStyle, baseDir, characterSpacing);
-        renderer.drawText(fontId, secondRunX, wordY, word + boldLen, foregroundBlack, currentStyle, baseDir,
-                          characterSpacing);
+      const size_t boldLen = std::min<size_t>({boundary, wordLen, sizeof(boldBuf) - 1});
+      if (boldLen) {
+        memcpy(boldBuf, word, boldLen);
+        boldBuf[boldLen] = '\0';
       }
-    } else {
-      renderer.drawText(fontId, wordX, wordY, word, foregroundBlack, currentStyle, baseDir, characterSpacing);
-    }
-
-    if (i < rubyTexts.size() && !rubyTexts[i].empty() && (currentStyle & EpdFontFamily::RUBY_CONTINUE) == 0) {
-      uint16_t groupWords = 1;
-      while (i + groupWords < numWords && (wordStyle(i + groupWords) & EpdFontFamily::RUBY_CONTINUE) != 0) {
-        ++groupWords;
-      }
-      int groupWidth = 0;
-      for (uint16_t j = 0; j < groupWords; ++j) {
-        groupWidth += renderer.getTextAdvanceX(wordFontId(renderer, baseFont, i + j), wordText(i + j), wordStyle(i + j),
-                                               0, characterSpacing);
-      }
-      const int rubyWidth =
-          renderer.getTextAdvanceX(fontId, rubyTexts[i].c_str(), EpdFontFamily::SUP, 0, characterSpacing);
-      // ParsedText reserves any edge overhang in the line layout, so the ruby
-      // can remain centered over its base text without screen-edge clamping.
-      const int rubyX = wordX + (groupWidth - rubyWidth) / 2;
-      renderer.drawText(fontId, rubyX, wordY - ascender, rubyTexts[i].c_str(), foregroundBlack, EpdFontFamily::SUP,
-                        baseDir, characterSpacing);
-    }
-
-    const uint16_t dotOffset = guideDotXOffset(i);
-    if (dotOffset > 0) {
-      renderer.drawText(fontId, wordX + dotOffset, wordY, "\xc2\xb7", foregroundBlack, EpdFontFamily::REGULAR, baseDir,
-                        characterSpacing);
-    }
-
-    if (!scanning && (currentStyle & EpdFontFamily::UNDERLINE) != 0) {
-      int startX = wordX;
-      int underlineWidth = renderer.getTextWidth(fontId, word, currentStyle, baseDir, characterSpacing);
-      const int underlineY = wordY + ascender + 2;
-
-      if (hasSyntheticIndentPrefix(word, wordLen)) {
-        const char* visiblePtr = word + 3;
-        const int prefixWidth = renderer.getTextAdvanceX(fontId, "\xe2\x80\x83", currentStyle, 0, characterSpacing);
-        startX = wordX + prefixWidth;
-        underlineWidth = renderer.getTextWidth(fontId, visiblePtr, currentStyle, baseDir, characterSpacing);
-      }
-
-      if (characterSpacing == 0 && (currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
-        underlineWidth = (underlineWidth + 1) / 2;
-      }
-
-      int underlineEndX = startX + underlineWidth;
-      if (i + 1 < numWords) {
-        const EpdFontFamily::Style nextStyle = wordStyle(i + 1);
-        const bool nextSharesBaseline = (nextStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) ==
-                                        (currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB));
-        if ((nextStyle & EpdFontFamily::UNDERLINE) != 0 && nextSharesBaseline) {
-          const int nextStartX = wordXpos(i + 1) + x;
-          underlineEndX = std::max(underlineEndX, nextStartX);
-          startX = std::min(startX, nextStartX);
+      const bool blackBackground = (wordFlags(i) & WORD_FLAG_BACKGROUND_BLACK) != 0;
+      const int wordY = y + baselineOffset(baseline, ascender, currentStyle);
+      if (!scanning && blackBackground && (ink || renderer.getRenderMode() == GfxRenderer::BW)) {
+        const int start = wordX;
+        const bool rtl = baseDir == BidiUtils::BidiBaseDir::RTL;
+        const int advance =
+            boldLen ? focusRunOffset(i) + renderer.getTextAdvanceX(fontId, rtl ? boldBuf : word + boldLen,
+                                                                   rtl ? boldStyle : currentStyle, 0, characterSpacing)
+                    : measureBackgroundWidth(renderer, fontId, word, currentStyle, characterSpacing, displayForm(i));
+        int end = start + advance;
+        // Cover a collapsed or justified space only when the source space itself was painted.
+        if (i + 1 < numWords && wordBackgroundSpace(i + 1) && (wordFlags(i + 1) & WORD_FLAG_BACKGROUND_BLACK)) {
+          const int nextX = x + wordXpos(i + 1);
+          if (nextX >= start) end = std::max(end, nextX);
+        }
+        if (i && wordBackgroundSpace(i) && (wordFlags(i - 1) & WORD_FLAG_BACKGROUND_BLACK)) {
+          const int prevX = x + wordXpos(i - 1);
+          if (prevX > start) end = std::max(end, prevX);
+        }
+        const int backgroundWidth = end - start;
+        if (backgroundWidth > 0) {
+          const int height = renderer.getLineHeight(fontId);
+          if (ink)
+            ink->include(wordY, wordY + height);
+          else
+            renderer.fillRect(start, wordY, backgroundWidth, height, foregroundBlack);
         }
       }
 
-      renderer.drawLine(startX, underlineY, underlineEndX, underlineY, 3, foregroundBlack);
-    }
+      if (wordHidden(i) && !scanning) continue;
+      // A monochrome publisher background needs contrasting, solid glyphs.
+      const bool paintGlyphs = !blackBackground || ink || scanning || renderer.getRenderMode() == GfxRenderer::BW;
+      const bool textBlack = blackBackground ? !foregroundBlack : foregroundBlack;
 
-    if ((currentStyle & EpdFontFamily::STRIKETHROUGH) != 0) {
-      int startX = wordX;
-      int strikeWidth = renderer.getTextWidth(fontId, word, currentStyle, baseDir, characterSpacing);
-      int32_t unusedAdvance = 0;
-      int height = 0;
-      const bool smallCaps = (currentStyle & EpdFontFamily::SMALL_CAPS) != 0;
-      if (!renderer.getCodepointMetrics(fontId, smallCaps ? 'X' : 'x', currentStyle, unusedAdvance, height) ||
-          height <= 0)
-        height = ascender * 2 / 3;
-      if ((currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0)
-        height = (height + 1) / 2;
-      else if (smallCaps)
-        height = (height * 3 + 3) / 4;
-      const int strikeY = wordY + ascender - std::max(1, height / 2);
-
-      if (hasSyntheticIndentPrefix(word, wordLen)) {
-        const char* visiblePtr = word + 3;
-        const int prefixWidth = renderer.getTextAdvanceX(fontId, "\xe2\x80\x83", currentStyle, 0, characterSpacing);
-        startX = wordX + prefixWidth;
-        strikeWidth = renderer.getTextWidth(fontId, visiblePtr, currentStyle, baseDir, characterSpacing);
-      }
-
-      if (characterSpacing == 0 && (currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0) {
-        strikeWidth = (strikeWidth + 1) / 2;
-      }
-
-      int strikeEndX = startX + strikeWidth;
-      if (i + 1 < numWords) {
-        const EpdFontFamily::Style nextStyle = wordStyle(i + 1);
-        const bool nextSharesBaseline = (nextStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) ==
-                                        (currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB));
-        if ((nextStyle & EpdFontFamily::STRIKETHROUGH) != 0 && nextSharesBaseline) {
-          const int nextStartX = wordXpos(i + 1) + x;
-          strikeEndX = std::max(strikeEndX, nextStartX);
-          startX = std::min(startX, nextStartX);
+      if (paintGlyphs && boldLen > 0) {
+        const int secondRunX = wordX + focusRunOffset(i);
+        if (baseDir == BidiUtils::BidiBaseDir::RTL) {
+          drawText(fontId, wordX, wordY, word + boldLen, textBlack, currentStyle, baseDir, characterSpacing);
+          drawText(fontId, secondRunX, wordY, boldBuf, textBlack, boldStyle, baseDir, characterSpacing);
+        } else {
+          drawText(fontId, wordX, wordY, boldBuf, textBlack, boldStyle, baseDir, characterSpacing);
+          drawText(fontId, secondRunX, wordY, word + boldLen, textBlack, currentStyle, baseDir, characterSpacing);
         }
+      } else if (paintGlyphs) {
+        drawText(fontId, wordX, wordY, word, textBlack, currentStyle, baseDir, characterSpacing, displayForm(i));
       }
 
-      renderer.drawLine(startX, strikeY, strikeEndX, strikeY, 3, foregroundBlack);
+      if (i < rubyTexts.size() && !rubyTexts[i].empty() && (currentStyle & EpdFontFamily::RUBY_CONTINUE) == 0) {
+        int rubyX = wordX;
+        if (!scanning && !ink) {
+          uint16_t groupWords = 1;
+          while (i + groupWords < numWords && (wordStyle(i + groupWords) & EpdFontFamily::RUBY_CONTINUE) != 0) {
+            ++groupWords;
+          }
+          int groupWidth = 0;
+          for (uint16_t j = 0; j < groupWords; ++j) {
+            groupWidth += renderer.getTextAdvanceX(wordFontId(renderer, baseFont, i + j), wordText(i + j),
+                                                   wordStyle(i + j), 0, characterSpacing, displayForm(i + j));
+          }
+          const int rubyWidth =
+              renderer.getTextAdvanceX(fontId, rubyTexts[i].c_str(), EpdFontFamily::SUP, 0, characterSpacing);
+          // ParsedText reserves any edge overhang in the line layout, so the ruby
+          // can remain centered over its base text without screen-edge clamping.
+          rubyX += (groupWidth - rubyWidth) / 2;
+        }
+        // Scan coordinates are irrelevant. Still collect the ruby run with its
+        // exact font/style without measuring (which can rasterize monochrome TTFs).
+        drawText(fontId, rubyX, wordY - ascender, rubyTexts[i].c_str(), foregroundBlack, EpdFontFamily::SUP, baseDir,
+                 characterSpacing);
+      }
+
+      if (!paintGlyphs) continue;
+      const uint16_t dotOffset = guideDotXOffset(i);
+      if (dotOffset > 0) {
+        drawText(fontId, wordX + dotOffset, wordY, "\xc2\xb7", textBlack, EpdFontFamily::REGULAR, baseDir,
+                 characterSpacing);
+      }
+
+      const auto decoration = [&](EpdFontFamily::Style flag, int lineY) {
+        if (ink) {
+          ink->include(lineY, lineY + 3);
+          return;
+        }
+
+        int startX = wordX;
+        const bool hasIndent = hasSyntheticIndentPrefix(word, wordLen);
+        if (hasIndent) startX += renderer.getTextAdvanceX(fontId, "\xe2\x80\x83", currentStyle, 0, characterSpacing);
+        const char* display = displayForm(i);
+        int width =
+            display && !hasIndent
+                ? renderer.getTextAdvanceX(fontId, word, currentStyle, 0, characterSpacing, display)
+                : renderer.getTextWidth(fontId, hasIndent ? word + 3 : word, currentStyle, baseDir, characterSpacing);
+        if (!display && characterSpacing == 0 && (currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0)
+          width = (width + 1) / 2;
+
+        int endX = startX + width;
+        if (i + 1 < numWords) {
+          const auto nextStyle = wordStyle(i + 1);
+          const bool sameBaseline = (nextStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) ==
+                                    (currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB));
+          if ((nextStyle & flag) != 0 && sameBaseline) {
+            const int nextX = wordXpos(i + 1) + x;
+            endX = std::max(endX, nextX);
+            startX = std::min(startX, nextX);
+          }
+        }
+        renderer.drawLine(startX, lineY, endX, lineY, 3, textBlack);
+      };
+
+      if (!scanning && (currentStyle & EpdFontFamily::UNDERLINE) != 0)
+        decoration(EpdFontFamily::UNDERLINE, wordY + ascender + 2);
+      if (!scanning && (currentStyle & EpdFontFamily::STRIKETHROUGH) != 0) {
+        int32_t unusedAdvance = 0;
+        int height = 0;
+        const bool smallCaps = (currentStyle & EpdFontFamily::SMALL_CAPS) != 0;
+        if (!renderer.getCodepointMetrics(fontId, smallCaps ? 'X' : 'x', currentStyle, unusedAdvance, height) ||
+            height <= 0)
+          height = ascender * 2 / 3;
+        if ((currentStyle & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0)
+          height = (height + 1) / 2;
+        else if (smallCaps)
+          height = (height * 3 + 3) / 4;
+        const int strikeY = wordY + ascender - std::max(1, height / 2);
+
+        decoration(EpdFontFamily::STRIKETHROUGH, strikeY);
+      }
+    }
+    if (collectBounds) {
+      renderer.endTextBounds();
+      stripBounds[group][0] = std::clamp<int>(bounds[0], 0, renderer.getDisplayHeight());
+      stripBounds[group][1] = std::clamp<int>(bounds[1] + 1, 0, renderer.getDisplayHeight());
     }
   }
+  if (collectBounds) stripBoundsGeneration = generation;
 }
 
 bool TextBlock::serialize(Print& file) const {
@@ -486,7 +553,7 @@ bool TextBlock::serialize(Print& file) const {
       !serialization::tryWritePod(file, static_cast<uint8_t>(wordFlagsPresent ? 1 : 0)) ||
       !serialization::tryWritePod(file, static_cast<uint8_t>(wordSpacesPresent ? 1 : 0)) ||
       !serialization::tryWritePod(file, static_cast<uint8_t>(wordSizesPresent)) ||
-      !serialization::tryWritePod(file, static_cast<uint8_t>(sourceRangesPresent)) ||
+      !serialization::tryWritePod(file, static_cast<uint8_t>(sourceRangesPresent | (displayPresent << 1))) ||
       !serialization::tryWritePod(file, characterSpacing) || !serialization::tryWritePod(file, initialLetterBytes) ||
       !serialization::tryWritePod(file, textBytes)) {
     LOG_ERR("TXB", "Serialization failed: could not write block header");
@@ -532,7 +599,8 @@ bool TextBlock::serialize(Print& file) const {
          serialization::tryWritePod(file, blockStyle.isRtl) &&
          serialization::tryWritePod(file, blockStyle.directionDefined) &&
          serialization::tryWritePod(file, blockStyle.fontSize) &&
-         serialization::tryWritePod(file, blockStyle.lineHeight);
+         serialization::tryWritePod(file, blockStyle.lineHeight) &&
+         serialization::tryWritePod(file, blockStyle.ruledTextOffset);
 }
 
 std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
@@ -560,7 +628,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
     return nullptr;
   }
   if (hasFocus > 1 || hasGuideDots > 1 || hasWordFlags > 1 || hasWordSpaces > 1 || hasWordSizes > 1 ||
-      hasSourceRanges > 1) {
+      hasSourceRanges > 3) {
     LOG_ERR("TXB", "Deserialization failed: invalid metadata flags");
     return nullptr;
   }
@@ -582,7 +650,8 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   block->wordFlagsPresent = hasWordFlags != 0;
   block->wordSpacesPresent = hasWordSpaces != 0;
   block->wordSizesPresent = hasWordSizes != 0;
-  block->sourceRangesPresent = hasSourceRanges != 0;
+  block->displayPresent = (hasSourceRanges & 2) != 0;
+  block->sourceRangesPresent = (hasSourceRanges & 1) != 0;
   block->initialLetterBytes = initialLetterBytes;
   block->characterSpacing = characterSpacing;
 
@@ -686,6 +755,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
       !serialization::tryReadPod(file, blockStyle.directionDefined) ||
       !serialization::tryReadPod(file, blockStyle.fontSize) ||
       !serialization::tryReadPod(file, blockStyle.lineHeight) ||
+      !serialization::tryReadPod(file, blockStyle.ruledTextOffset) ||
       (blockStyle.fontSize != 0 &&
        (blockStyle.fontSize < ScalableContentMinPointSize || blockStyle.fontSize > ScalableContentMaxPointSize))) {
     LOG_ERR("TXB", "Deserialization failed: truncated block style metadata");
