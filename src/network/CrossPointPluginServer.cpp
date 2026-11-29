@@ -14,6 +14,7 @@
 #ifdef SIMULATOR
 #include <ArduinoJsonStringCompat.h>
 #endif
+#include <FilePublication.h>
 #include <FsHelpers.h>
 #include <HalStorage.h>
 #include <LibraryBuilder.h>
@@ -23,13 +24,13 @@
 #include <Memory.h>
 #include <ResumableFetch.h>
 #include <SecureHttpClient.h>
+#include <TransferWriteCheckpoint.h>
 #include <WiFi.h>
 
 #include <algorithm>
 #include <cstring>
 #include <string_view>
 
-#include "DownloadFileSwap.h"
 #include "ProtectedPaths.h"
 #include "SdCardFontSystem.h"
 #include "WifiPowerSaveGuard.h"
@@ -479,17 +480,23 @@ void CrossPointWebServer::handleFetch() {
     server->send(400, "application/json", "{\"error\":\"invalid request\"}");
     return;
   }
+  // The download event needs the name after the request is freed for TLS.
+  char plugin[PluginLocations::MAX_NAME_BYTES + 1] = {};
+  if (const auto name = req["plugin"].as<JsonString>(); !name.isNull() && name.size() < sizeof(plugin)) {
+    memcpy(plugin, name.c_str(), name.size());
+  }
   req.clear();
   req.shrinkToFit();
   releasePluginRequest();
 
-  if (!DownloadFileSwap::recover(dest)) {
+  std::string part;
+  if (!FilePublication::recover() || !FilePublication::stagePath(dest, "plugin-fetch", part)) {
     server->send(500, "application/json", "{\"error\":\"cannot recover previous file\"}");
     return;
   }
   // Stage in <dest>.part so an interrupted or abandoned download never sits
   // under the real name, and an existing dest survives until the new copy is complete.
-  const std::string part = dest + ".part";
+
   HalFile file;
   if (requestedOffset == 0) {
     // Mirror handlePluginFs(): create missing parents so a plugin's first fetch
@@ -525,7 +532,7 @@ void CrossPointWebServer::handleFetch() {
   size_t nextHeapLog = written;
   bool sdFull = false;
   bool segmentBoundary = false;
-  bool rangeUnsupported = false;
+  bool restartedSegmentedFetch = false;
   const unsigned long fetchStartedAt = millis();
   unsigned long lastBrowserHeartbeat = fetchStartedAt;
   bool browserResponseStarted = false;
@@ -562,8 +569,8 @@ void CrossPointWebServer::handleFetch() {
   freeink::FetchSink sink;
   sink.write = [&](const uint8_t* data, size_t len) {
     resetTaskWatchdogIfSubscribed();
-    const size_t writeLen = segmentLimit > 0 ? std::min(len, requestedOffset + segmentLimit - written) : len;
-    if (file.write(data, writeLen) != writeLen) {
+    const size_t writeLen = segmentLimit > 0 ? std::min(len, segmentLimit - (written - requestedOffset)) : len;
+    if (!FsHelpers::writeAndCheckpoint(file, data, writeLen)) {
       sdFull = true;
       return false;
     }
@@ -584,15 +591,21 @@ void CrossPointWebServer::handleFetch() {
     return true;
   };
   sink.rewind = [&] {
-    // Range ignored: the body restarts from byte 0, which only a transfer
-    // that has not yet reported progress to the browser can follow.
-    if (requestedOffset > 0) {
-      rangeUnsupported = true;
+    // The SDK only rewinds for an HTTP 200 received in response to Range.
+    // Once a browser resume is ignored, finish this response from byte zero:
+    // returning another partial segment would make the browser repeat it.
+    if (!file.close() || !Storage.openFileForWrite("PLG", part, file)) {
+      sdFull = true;
       return false;
     }
-    file.close();
+    if (requestedOffset > 0) {
+      segmentLimit = 0;
+      restartedSegmentedFetch = true;
+      LOG_INF("WEB", "Fetch Range ignored at %u; restarting from byte zero", (unsigned)requestedOffset);
+    }
     written = 0;
-    return Storage.openFileForWrite("PLG", part, file);
+    nextHeapLog = 0;
+    return true;
   };
   const auto shouldAbort = [&] {
     resetTaskWatchdogIfSubscribed();
@@ -624,17 +637,19 @@ void CrossPointWebServer::handleFetch() {
   }
   const int status = result.status;
   const size_t totalExpected = result.total;
-  bool complete = !sdFull && (result.complete || (segmentBoundary && totalExpected > 0 && written >= totalExpected));
+  // An empty full response cannot replace a download that already had data.
+  bool complete = !sdFull && !result.aborted && (!restartedSegmentedFetch || written > 0) &&
+                  (result.complete || (segmentBoundary && totalExpected > 0 && written >= totalExpected));
 
   const bool ok2xx = status >= 200 && status < 300;
   // A bounded segment ended mid-body: the browser requests the next one, so
   // the .part stays and nothing is installed yet.
-  const bool midSegment = segmentBoundary && !sdFull && !complete && ok2xx;
+  const bool midSegment = segmentBoundary && !sdFull && !result.aborted && !complete && ok2xx;
 
   if (!complete && ok2xx && !midSegment) {
     Storage.remove(part.c_str());
     char msg[96];
-    const char* error = sdFull ? "sd write failed" : rangeUnsupported ? "range unsupported" : "download truncated";
+    const char* error = sdFull ? "sd write failed" : "download truncated";
     // complete:false matters once the heartbeat has committed HTTP 200 chunked:
     // it is the only signal fetchToSd()'s resume loop still sees on this path
     // (it then detects zero progress and throws instead of returning success).
@@ -649,7 +664,7 @@ void CrossPointWebServer::handleFetch() {
   if (!ok2xx) {
     Storage.remove(part.c_str());
     resp["error"] = status < 0 ? "transport failure" : "http status";
-  } else if (complete && !DownloadFileSwap::publish(dest)) {
+  } else if (complete && !FilePublication::publish(part.c_str(), dest.c_str())) {
     Storage.remove(part.c_str());
     complete = false;
     resp["error"] = "sd write failed";
@@ -658,7 +673,7 @@ void CrossPointWebServer::handleFetch() {
     clearBookCache(dest);
     if (library::fileTypeFor(dest)) {
       library::invalidateLibraryIndex();
-      const pluginevents::Var vars[] = {{"path", dest.c_str()}, {"title", ""}, {"plugin", req["plugin"] | ""}};
+      const pluginevents::Var vars[] = {{"path", dest.c_str()}, {"title", ""}, {"plugin", plugin}};
       pluginevents::emit(pluginevents::Event::BookDownloaded, vars, 3);
     }
     sdFontSystem.markRegistryDirtyForPath(dest.c_str());
@@ -720,7 +735,10 @@ void CrossPointWebServer::handlePluginFsUpload() {
       if (lastSlash != std::string::npos && lastSlash > 0) {
         Storage.ensureDirectoryExists(st.path.substr(0, lastSlash).c_str());
       }
-      st.tmp = st.path + ".tmp";
+      if (!FilePublication::stagePath(st.path, "plugin-file", st.tmp)) {
+        fail(500, "cannot stage file");
+        return;
+      }
       Storage.remove(st.tmp.c_str());
       if (!Storage.openFileForWrite("PLG", st.tmp, st.file)) fail(500, "cannot write");
       return;
@@ -755,7 +773,7 @@ void CrossPointWebServer::handlePluginFsUpload() {
       // An empty body must not replace existing credentials with nothing.
       if (st.bytes == 0) {
         fail(400, "empty body");
-      } else if (!DownloadFileSwap::publishFrom(st.path, st.tmp)) {
+      } else if (!FilePublication::publish(st.tmp.c_str(), st.path.c_str())) {
         fail(500, "sd write failed");
       } else {
         clearBookCache(st.path);

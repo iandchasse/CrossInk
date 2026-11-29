@@ -48,6 +48,9 @@ class HalFrontlight {
   void setWarmth(uint8_t warmPercent);
   void setOn(bool on);
 
+  // Temporarily darken the hardware output while preserving the user's settings.
+  void setOutputSuspended(bool suspended);
+
   uint8_t brightness() const { return lastBrightness; }
   uint8_t warmth() const { return manager.colorTemperature(); }
   // Off after the SDK's LED over-voltage monitor tripped (fault()), even though
@@ -120,6 +123,7 @@ class HalFrontlight {
 
  private:
   HalFrontlight() = default;
+  void applyOutput();
 
   FrontlightManager manager;
   bool initialized = false;
@@ -142,6 +146,7 @@ class HalFrontlight {
   // notice (the restore one for begin()'s switch-on).
   void settleSwitchOn(bool userAsked);
 #endif
+  bool outputSuspended = false;
 
   static HalFrontlight instance;
 };

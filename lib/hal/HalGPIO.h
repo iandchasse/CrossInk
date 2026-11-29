@@ -185,6 +185,10 @@ class HalGPIO {
 #endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
+#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+  bool isPowerButtonPhysicallyPressed() const { return inputMgr.isPowerButtonPhysicallyPressed(); }
+#endif
+
   // Verify the physical power button through debounce, then require a long
   // hold when the saved shortcut does not permit short-press wake.
   // Returns true if verification succeeded, false if device should return to sleep.
@@ -199,6 +203,9 @@ class HalGPIO {
   // Return the latest loop-owned sample. Before the first update(), fall back
   // to a direct probe so setup-time callers still report external power.
   bool isUsbConnectedCached() const;
+#if FREEINK_DEVICE_X3
+  bool isUsbHostConnected() const;
+#endif
 
   // Charge-status ladder boards only: the answer isUsbConnected() keeps until the
   // ladder first decodes, instead of "not connected". For a silent restart on

@@ -1,3 +1,4 @@
+#include <DropCapStrikeCache.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
@@ -9,6 +10,14 @@
 #include <array>
 #include <string>
 #include <vector>
+
+#if !CROSSINK_SCALABLE_FONTS
+// This memory-only display fixture draws the registered font without an external drop-cap strike.
+DropCapStrikeCache::Bitmap DropCapStrikeCache::locate(int, const char*, uint8_t, uint32_t, uint8_t, uint16_t, uint8_t,
+                                                      uint8_t) {
+  return {};
+}
+#endif
 
 namespace {
 // Raw DEFLATE stored blocks keep the compressed fixtures readable and deterministic.
@@ -107,6 +116,31 @@ TEST(FontGroupAdmission, DominantBodyKeepsFourSlotsAcrossBwAndAaWithExplicitFall
   }
 }
 
+TEST(FontGroupAdmission, CodepointSpanPrewarmsLigatureOutputWithoutTaskStackGlyphArray) {
+  GroupFont font(true);
+  const EpdLigaturePair ligature{(uint32_t('A') << 16) | uint32_t('B'), 'C'};
+  font.data.ligaturePairs = &ligature;
+  font.data.ligaturePairCount = 1;
+  FontDecompressor decoder;
+  uint32_t codepoints[] = {'A', 'B'};
+
+  ASSERT_EQ(decoder.prewarmCodepoints(&font.data, codepoints, 2), 0);
+  EXPECT_EQ(decoder.getStats().pageGlyphsBytes, 36u);  // Three 12-byte lookup entries include the ligature output.
+  const auto* bitmap = decoder.getBitmap(&font.data, &font.glyphs[2], 2);
+  ASSERT_NE(bitmap, nullptr);
+  EXPECT_EQ(bitmap[0], GroupFont::pattern(2));
+  EXPECT_EQ(decoder.getStats().cacheMisses, 0u);  // C came from the prewarmed ligature entry.
+}
+
+TEST(FontGroupAdmission, EmptyCodepointSpanDoesNotTouchTheGroupTable) {
+  GroupFont font(false);
+  FontDecompressor decoder;
+
+  EXPECT_EQ(decoder.prewarmCodepoints(&font.data, nullptr, 0), 0);
+  EXPECT_EQ(decoder.getStats().pageGlyphsBytes, 0u);
+  EXPECT_EQ(decoder.getStats().pageBufferBytes, 0u);
+}
+
 TEST(FontScratch, ReusesOneAllocationAndReleasesItBeforeReturning) {
   for (bool frequency : {false, true}) {
     fakeheap::reset(false);
@@ -120,6 +154,49 @@ TEST(FontScratch, ReusesOneAllocationAndReleasesItBeforeReturning) {
     EXPECT_EQ(decoder.getStats().cacheHits, 3u);
     EXPECT_EQ(decoder.getStats().cacheMisses, 0u);
   }
+}
+
+TEST(FontScratch, CompactRecordsKeepTheOwningIndexThroughFallbackAndPrewarm) {
+  fakeheap::reset(false);
+  for (bool frequency : {false, true}) {
+    GroupFont font(frequency);
+    const EpdBuiltinGlyph compact[] = {{5, 1, 80, -2, 1, 0}, {5, 1, 80, 0, 1, 0}, {5, 1, 80, 1, 1, 0}};
+    font.data.glyph = nullptr;
+    font.data.builtinGlyphs = compact;
+    EpdFontData empty{};
+    EpdFont primary(&empty), fallback(&font.data);
+    EpdFontFamily family(&primary, nullptr, nullptr, nullptr, &fallback);
+    FontDecompressor decoder;
+    for (bool prewarm : {false, true}) {
+      if (prewarm) ASSERT_EQ(decoder.prewarmCache(&font.data, "ABC"), 0);
+      for (uint32_t i = 0; i < 3; ++i) {
+        EpdGlyph decoded;
+        const auto result = family.getGlyphData(decoded, 'A' + i);
+        ASSERT_EQ(result.fontData, &font.data);
+        ASSERT_EQ(result.index, i);
+        ASSERT_EQ(result.glyph, &decoded);
+        EXPECT_EQ(decoded.left, compact[i].left);
+        EXPECT_EQ(decoded.dataLength, 2);
+        const auto* pixels = decoder.getBitmap(result.fontData, result.glyph, result.index);
+        ASSERT_NE(pixels, nullptr);
+        EXPECT_EQ(pixels[0], GroupFont::pattern(i));
+        EXPECT_EQ(pixels[1], GroupFont::pattern(i) & 0xC0);
+      }
+    }
+  }
+}
+
+TEST(FontScratch, RepeatedHotGlyphReusesItsAlignedOffset) {
+  fakeheap::reset(false);
+  GroupFont font(true);
+  FontDecompressor decoder;
+
+  for (int repeat = 0; repeat < 3; ++repeat) {
+    const auto* bitmap = decoder.getBitmap(&font.data, &font.glyphs[2], 2);
+    ASSERT_NE(bitmap, nullptr);
+    EXPECT_EQ(bitmap[0], GroupFont::pattern(2));
+  }
+  EXPECT_EQ(decoder.getStats().hotOffsetCacheHits, 2u);
 }
 
 TEST(FontScratch, GrowthNeverNeedsTwoScratchBuffers) {

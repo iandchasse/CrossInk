@@ -9,7 +9,7 @@ Five parts:
    longer of two hung marks). The run must report checks that ran: a build that runs none fails.
 2. The hooks. A merge that drops a hook builds every env and fails nothing, so the order the design stands on is
    read from the source: in ActivityManager::renderTaskLoop() the stamp is taken after the render lock is held and
-   immediately before render(), and cleared immediately after; the task starts after the render task exists; enterDeepSleep()
+   immediately before render(), and cleared immediately after; the task starts after the render task exists; sleepWithChargingPreparation()
    sets the sleep entry's mark first; main.cpp passes the loop's heartbeat, the early sleep after the watchdog's restart
    shares the reset loop's sequence, the reset loop spends a pending watchdog sleep, and the log ring is held from the
    top of setup() to the report. The long renders (a section build's chunks, the Home covers, a text index) re-stamp
@@ -218,22 +218,22 @@ def check_hooks(activity_manager: str, main: str) -> list[str]:
              "noteLoopPass() must come before the exclusive-storage branch, which returns early")
         if beat:
             need(gated(loop, sig[beat[0]][0]), f"noteLoopPass() must sit behind #if {GATE}")
-    # enterDeepSleep(): the sleep entry's mark is the first statement. The sleep screen is drawn by the loop task, outside
+    # sleepWithChargingPreparation(): the sleep entry's mark is the first statement. The sleep screen is drawn by the loop task, outside
     # the render stamp, so a sleep entry that hangs is covered by this mark and by nothing else. It is never cleared.
     try:
-        sleep = function_body(main, "void enterDeepSleep(")
+        sleep = function_body(main, "static void sleepWithChargingPreparation(")
     except GuardError as e:
         problems.append(f"main.cpp: {e}")
     else:
         sig = significant(sleep)
         texts = [t for _, t in sig]
         mark = [k for k, t in enumerate(texts) if "renderwatchdog::beginSleepEntry()" in t]
-        need(len(mark) == 1, "enterDeepSleep() must call renderwatchdog::beginSleepEntry() exactly once")
-        need(mark == [1], "renderwatchdog::beginSleepEntry() must be the first statement of enterDeepSleep()")
+        need(len(mark) == 1, "sleepWithChargingPreparation() must call renderwatchdog::beginSleepEntry() exactly once")
+        need(mark == [1], "renderwatchdog::beginSleepEntry() must be the first statement of sleepWithChargingPreparation()")
         if mark:
             need(gated(sleep, sig[mark[0]][0]), f"renderwatchdog::beginSleepEntry() must sit behind #if {GATE}")
         need(not any("renderwatchdog::" in t and "beginSleepEntry" not in t for t in texts),
-             "enterDeepSleep() holds no other watchdog call: its mark is never cleared (startDeepSleep() does not return)")
+             "sleepWithChargingPreparation() holds no other watchdog call: its mark is never cleared (startDeepSleep() does not return)")
     try:
         shared = function_body(main, "static void sleepWithoutDrivers()")
     except GuardError as e:

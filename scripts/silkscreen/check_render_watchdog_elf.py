@@ -12,7 +12,7 @@ and its task must exist (EXPECTED below is the table):
   ActivityManager::renderTaskLoop()  calls renderwatchdog::beginRender(...) and renderwatchdog::endRender()
   ActivityManager::begin(...)        calls renderwatchdog::start()
   loop()                             calls renderwatchdog::noteLoopPass()
-  enterDeepSleep(...)                calls renderwatchdog::beginSleepEntry()
+  sleepWithChargingPreparation(...)                calls renderwatchdog::beginSleepEntry()
   setup() and the static helpers     call takeSleepRequest, takeReport, resetLoopSlept, holdsLogs, describe,
   it may inline                      holdLastLogs, clearLastLogs and sleepWithoutDrivers()
   EpubReaderActivity::*, HomeActivity::*, TxtReaderActivity::*   call renderwatchdog::progress() (reader images;
@@ -59,7 +59,7 @@ EXPECTED = {
     "ActivityManager::renderTaskLoop()": ["renderwatchdog::beginRender(", "renderwatchdog::endRender()"],
     "ActivityManager::begin(": ["renderwatchdog::start()"],
     "loop()": ["renderwatchdog::noteLoopPass()"],
-    "enterDeepSleep(": ["renderwatchdog::beginSleepEntry()"],
+    "sleepWithChargingPreparation(": ["renderwatchdog::beginSleepEntry()"],
     "setup()|sleepIfRenderWatchdog()|sleepIfResetLoop()|logWatchdogReport(": [
         "renderwatchdog::takeSleepRequest(",
         "renderwatchdog::takeReport(",

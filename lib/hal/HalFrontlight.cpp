@@ -57,7 +57,7 @@ void HalFrontlight::begin(const uint8_t brightness, const uint8_t warmth, const 
     lit = false;
   }
 #endif
-  manager.setBrightness(lit ? lastBrightness : 0);
+  applyOutput();
 #if FREEINK_CAP_FRONTLIGHT_PROBE
   noteSwitchOn(Pending::Restore);
 #endif
@@ -69,7 +69,7 @@ void HalFrontlight::setBrightness(const uint8_t percent) {
   const bool fromDark = lastBrightness == 0;
 #endif
   lastBrightness = normalizeBrightness(percent);
-  if (lit) {
+  if (lit && !outputSuspended) {
     manager.setBrightness(lastBrightness);
 #if FREEINK_CAP_FRONTLIGHT_PROBE
     // Brightness 0 takes an enable-gated light dark, so leaving it enables the
@@ -99,7 +99,7 @@ void HalFrontlight::setOn(const bool on) {
     manager.clearFault();
   }
   lit = on;
-  manager.setBrightness(lit ? lastBrightness : 0);
+  applyOutput();
 #if FREEINK_CAP_FRONTLIGHT_PROBE
   pending = Pending::None;  // a new switch-on: an earlier one's result no longer counts
   noteSwitchOn(Pending::User);
@@ -116,7 +116,7 @@ void HalFrontlight::updateRestore(const uint32_t firstPaintMs) {
     return;
   }
   lit = true;
-  manager.setBrightness(lastBrightness);
+  applyOutput();
 #if FREEINK_CAP_FRONTLIGHT_PROBE
   noteSwitchOn(Pending::Restore);
 #endif
@@ -135,7 +135,7 @@ void HalFrontlight::update() {
 
 #if FREEINK_CAP_FRONTLIGHT_PROBE
 void HalFrontlight::noteSwitchOn(const Pending who) {
-  if (!lit) {
+  if (!lit || outputSuspended) {
     pending = Pending::None;  // off: nothing is deciding
     return;
   }
@@ -180,3 +180,16 @@ void HalFrontlight::settleSwitchOn(const bool userAsked) {
   LOG_ERR("LIGHT", "No front light detected%s", userAsked ? "" : " (restored at wake)");
 }
 #endif
+void HalFrontlight::setOutputSuspended(const bool suspended) {
+  if (suspended == outputSuspended) return;
+  outputSuspended = suspended;
+  if (lit) applyOutput();
+#if FREEINK_CAP_FRONTLIGHT_PROBE
+  if (suspended)
+    pending = Pending::None;
+  else if (lit)
+    noteSwitchOn(Pending::Restore);
+#endif
+}
+
+void HalFrontlight::applyOutput() { manager.setBrightness(lit && !outputSuspended ? lastBrightness : 0); }

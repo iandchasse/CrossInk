@@ -47,9 +47,33 @@ EPUB books can share progress, stats, and clippings. XTC books share stats only.
 TXT and Markdown books are skipped. Turning tracking off keeps saved history
 but stops new stats from being recorded.
 
-These actions run when you start them. They do not turn on automatic syncing
-when you close a book or put the reader to sleep. A separately installed plugin
-may have its own background behavior; see [Plugins](./sd-plugins.md).
+These actions run when you start them. Closing a book does not turn on
+automatic syncing. A separately installed plugin may have its own background
+behavior; see [Plugins](./sd-plugins.md).
+
+### Sync on Sleep
+
+With an account configured, turn on **Settings > System > Sync Server >
+Sync on Sleep** and confirm the prompt. Sync runs only when the device goes to
+sleep with the EPUB page visible. Close the reader menu before sleeping to sync
+the book.
+It is off by default and turns off if you change the server URL or username.
+On sleep, the reader can send its saved position if it is further through the
+book. It leaves positions that are the same or further ahead on the server
+alone. Use **Sync Book** to review or apply a remote position.
+
+If the reader needs to join Wi-Fi, it tries a saved network without prompting.
+Below 20% battery, it skips a new connection; an existing connection can
+still be used. If the network is unavailable, your place and pending data
+remain on the reader.
+
+On compatible servers, **Bookmarks** under **What to Sync** lets sleep sync
+exchange bookmarks. It is off by default. **Clippings** and **Reading Stats**
+keep their separate opt-ins; when enabled, sleep sync can exchange the book's
+clippings, send its saved reading stats, and upload a small batch of pending
+reading sessions. Sleep sync attempts the uploads before downloading bookmarks
+and clippings, within its sleep time budget. Use **Sync Reading Stats** to
+send all-time totals and daily history or catch up on a large backlog.
 
 ## Sync Books
 
@@ -57,9 +81,14 @@ Choose **File Transfer > Sync Server > Sync Books**, confirm, and connect to
 Wi-Fi if asked. CrossInk checks the SD card directly, so you do not need to
 refresh Library first.
 
-The first sync checks every book. Later syncs can be quicker on supported
-CrossPoint Sync servers because only changed books need to be checked or sent.
-Other servers may check each book every time.
+Progress sync starts with EPUB caches that have saved positions. Older caches
+may need a card scan to find their original EPUBs the first time. Inky uses the
+same cache lookup when syncing progress over USB. If Reading Stats or Clippings
+are enabled, those features can still check the full library.
+
+Later syncs can be quicker on supported CrossPoint Sync servers because progress
+sync uses the server's change history. Other servers may check each saved
+position every time.
 
 Press **Back** to stop. Finished transfers stay applied; a later sync continues
 or checks again as needed. Retrying does not add the same reading time twice.

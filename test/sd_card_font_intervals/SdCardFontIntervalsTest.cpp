@@ -345,6 +345,7 @@ void streamingChecks(const std::string& path) {
 }
 
 void incrementalChecks(const std::string& path) {
+  EpdGlyph decoded;
   fixture(path, {{0, table({{'A', 'D'}, {0xFFFD, 0xFFFD}})}});
   enforceSingleReader = true;
   int allocations = 0, reads = 0, seeks = 0;
@@ -360,11 +361,16 @@ void incrementalChecks(const std::string& path) {
     assert(reads == 2);  // Only D metadata and bitmap, not all five residents.
     const auto* data = font.getEpdFont()->data;
     for (uint32_t cp : {uint32_t('A'), uint32_t('B'), uint32_t('C'), uint32_t('D'), 0xFFFDu}) {
-      const auto* glyph = font.getEpdFont()->findGlyph(cp);
+      const auto* glyph = font.getEpdFont()->findGlyph(decoded, cp);
       assert(glyph && data->bitmap[glyph->dataOffset] == 0x80);
       assert(glyph->advanceX == advance(cp == 0xFFFD ? 4 : cp - 'A', 0));
     }
     assert(font.prewarm("DCBA", 1) == 0 && readCalls == reads);
+    const uint32_t sortedPage[] = {'A', 'B', 'C', 0xFFFD};
+    arrayCalls = 0;
+    assert(font.prewarmCodepoints(sortedPage, 4, 1) == 0);
+    assert(font.prewarmCodepoints(nullptr, 0, 1, false, false) == 0);
+    assert(arrayCalls == 0);  // covered mini + loaded ligatures/kern need no scratch allocation
     std::puts("Incremental cpfont: ABC -> ABCD reads only D (2 reads); repeated ABCD needs 0 reads");
   }
   // Fail every array allocation and file read in an extension. The published
@@ -392,7 +398,7 @@ void incrementalChecks(const std::string& path) {
       failOpen = false;
       assert(openFiles == 0 && arrayBytes() == bytes);
       assert(font.getEpdFont()->data == before && before->glyph == glyphs && before->bitmap == pixels);
-      const auto* glyph = font.getEpdFont()->findGlyph('A');
+      const auto* glyph = font.getEpdFont()->findGlyph(decoded, 'A');
       assert(glyph && before->bitmap[glyph->dataOffset] == 0x80);
       assert(font.prewarm("ABCD", 1) == 0 && !font.lastPrewarmFailed());
     }
@@ -517,6 +523,7 @@ void compactContentBudgetChecks(const std::string& path) {
 }
 
 void sharedContentScratchChecks(const std::string& path) {
+  EpdGlyph decoded;
   // Two distinguishable glyphs larger than the bitmap-cache slot limit ensure
   // the fallback scratch is used, even if bitmap caching is enabled later.
   const auto second = path + "-scratch";
@@ -542,16 +549,16 @@ void sharedContentScratchChecks(const std::string& path) {
     assert(arrayBytes() == before - 1024);
     const int allocations = arrayCalls;
     for (int i = 0; i < 5; ++i) {
-      const auto* a = owner.getEpdFont()->getGlyph('A');
+      const auto* a = owner.getEpdFont()->getGlyph(decoded, 'A');
       assert(a && owner.getOverflowBitmap(a)[0] == 0xAA);
-      const auto* b = borrower.getEpdFont()->getGlyph('A');
+      const auto* b = borrower.getEpdFont()->getGlyph(decoded, 'A');
       assert(b && borrower.getOverflowBitmap(b)[0] == 0x55);
       assert(owner.getOverflowBitmap(a) == nullptr);  // Never return the other size's pixels.
-      const auto* again = owner.getEpdFont()->getGlyph('A');
+      const auto* again = owner.getEpdFont()->getGlyph(decoded, 'A');
       assert(again && owner.getOverflowBitmap(again)[0] == 0xAA);
       assert(borrower.getOverflowBitmap(b) == nullptr);
       failReadCall = readCalls + 1;  // Fail the next bitmap read after metadata.
-      assert(borrower.getEpdFont()->getGlyph('A') == nullptr);
+      assert(borrower.getEpdFont()->getGlyph(decoded, 'A') == nullptr);
       failReadCall = -1;
       assert(owner.getOverflowBitmap(again) == nullptr);
     }
@@ -596,6 +603,7 @@ void contentCacheFixture(const std::string& path) {
   out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 }
 void bodyMetricsCacheSaturationChecks(const std::string& path) {
+  EpdGlyph decoded;
   contentCacheFixture(path);
   SdCardFont font;
   assert(font.load(path.c_str()));
@@ -613,7 +621,7 @@ void bodyMetricsCacheSaturationChecks(const std::string& path) {
   assert(hot && miss);
   SdCardFont::MetricsScope scope(&font);
   auto measure = [&](uint32_t cp, uint8_t style = 0) {
-    const auto* glyph = font.getEpdFont(style)->getGlyph(cp);
+    const auto* glyph = font.getEpdFont(style)->getGlyph(decoded, cp);
     assert(glyph && glyph->advanceX == advance(cp, style));
   };
   measure(hot);
@@ -636,7 +644,63 @@ void bodyMetricsCacheSaturationChecks(const std::string& path) {
   assert(readCalls - coldReads == 1);
 }
 
+void bitmapReclamationChecks(const std::string& path) {
+  EpdGlyph decoded;
+  contentCacheFixture(path);
+  {
+    SdCardFont body;
+    assert(body.load(path.c_str()));
+    body.buildAdvanceTable("ABC", 1);
+    const auto* advances = body.advanceTable_[0];
+    assert(advances && body.getAdvance('A', 0) == advance('A', 0));
+    {
+      SdCardFont::MetricsScope metrics(&body);
+      assert(body.getEpdFont()->getGlyph(decoded, 'D')->advanceX == advance('D', 0));
+    }
+    const auto* metrics = body.contentMetrics_.get();
+    assert(metrics);
+    body.prewarm("ABC", 1);
+    body.prewarm("DEF", 2, true);  // An independent metadata-only style must survive.
+    assert(!body.lastPrewarmFailed());
+    assert(body.getEpdFont()->data->bitmap);
+    const auto* metadata = body.getEpdFont(1)->data;
+    assert(metadata->glyph && !metadata->bitmap);
+    const auto* overflow = body.getEpdFont()->getGlyph(decoded, 'z');
+    assert(overflow && body.getOverflowBitmap(overflow)[0] == 'z');
+    const auto before = arrayBytes();
+    assert(body.releaseBitmapCachesForLowMemory());
+    assert(arrayBytes() < before);
+    assert(body.advanceTable_[0] == advances && body.getAdvance('A', 0) == advance('A', 0));
+    assert(body.contentMetrics_.get() == metrics);
+    assert(body.getEpdFont(1)->data == metadata && metadata->glyph && !metadata->bitmap);
+    assert(body.getEpdFont()->data == &body.styles_[0].stubData && body.overflowCount_ == 0);
+    assert(!body.releaseBitmapCachesForLowMemory());
+    body.prewarm("ABC", 1);
+    assert(!body.lastPrewarmFailed());
+    const auto* glyph = body.getEpdFont()->getGlyph(decoded, 'A');
+    assert(glyph && body.getEpdFont()->data->bitmap[glyph->dataOffset] == 'A');
+  }
+  {
+    SdCardFont size;
+    assert(size.load(path.c_str(), 12U * 1024U));
+    size.prepareContentBitmaps();
+    assert(size.contentBitmaps_ && size.contentBitmap_);
+    const auto* metrics = size.contentMetrics_.get();
+    const auto* scratch = size.contentBitmap_.get();
+    const auto* cached = size.getEpdFont()->getGlyph(decoded, 'A');
+    assert(cached && size.contentMetricsIndex(cached) >= 0 && size.getOverflowBitmap(cached)[0] == 'A');
+    assert(size.releaseBitmapCachesForLowMemory());
+    assert(!size.contentBitmaps_ && size.contentMetrics_.get() == metrics && size.contentBitmap_.get() == scratch);
+    assert(!size.getOverflowBitmap(cached));  // Invalid until reloaded; metrics stay live.
+    assert(!size.releaseBitmapCachesForLowMemory());
+    const auto* reloaded = size.getEpdFont()->getGlyph(decoded, 'A');
+    assert(reloaded && size.getOverflowBitmap(reloaded)[0] == 'A');
+  }
+  assert(arrayBytes() == 0 && openFiles == 0);
+}
+
 void contentCacheCollisionChecks(const std::string& path) {
+  EpdGlyph decoded;
   contentCacheFixture(path);
   SdCardFont font;
   assert(font.load(path.c_str(), 12U * 1024U));
@@ -645,7 +709,7 @@ void contentCacheCollisionChecks(const std::string& path) {
   const auto allocationCount = arrayCalls;
   const auto residentBytes = arrayBytes();
   auto draw = [&](uint32_t cp, uint8_t style = 0) {
-    const auto* glyph = font.getEpdFont(style)->getGlyph(cp);
+    const auto* glyph = font.getEpdFont(style)->getGlyph(decoded, cp);
     assert(glyph && glyph->advanceX == advance(cp, style));
     const auto* bitmap = font.getOverflowBitmap(glyph);
     assert(bitmap);
@@ -718,7 +782,7 @@ void contentCacheCollisionChecks(const std::string& path) {
   // Read failure invalidates the overlapped owner before any retry.
   font.contentGlyphMetrics(15, 0, 15);
   failReadCall = readCalls;
-  assert(!font.getEpdFont()->getGlyph(15));
+  assert(!font.getEpdFont()->getGlyph(decoded, 15));
   failReadCall = -1;
   assert(!font.getOverflowBitmap(y));
   draw(15);
@@ -742,6 +806,7 @@ void contentCacheCollisionChecks(const std::string& path) {
 }
 
 void contentSizeChecks(const std::string& path) {
+  EpdGlyph decoded;
   fixture(path, {{0, table({{0x41, 0x5A}})}, {1, table({{0x41, 0x5A}})}});
   constexpr size_t limit = 12U * 1024U;
   const size_t budget =
@@ -810,7 +875,7 @@ void contentSizeChecks(const std::string& path) {
     assert(font.metricsDepth_ == 0 && readCalls < 700);
     assert(arrayBytes() == baseline && arrayCalls == allocationCalls && openFiles == 0);
     // Metrics-only glyphs must never stand in for the bitmap when drawing resumes.
-    const auto* drawn = font.getEpdFont()->getGlyph('A');
+    const auto* drawn = font.getEpdFont()->getGlyph(decoded, 'A');
     assert(drawn && font.getOverflowBitmap(drawn)[0] == 0x80);
     font.clearPersistentCache();
     uint16_t width = 0;
@@ -827,11 +892,11 @@ void contentSizeChecks(const std::string& path) {
     assert(font.prewarm("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 3) == 0);
     const EpdFontFamily family(font.getEpdFont(), font.getEpdFont(1));
     assert(family.getFallbackCodepoint('A', EpdFontFamily::REGULAR) == 'A');
-    assert(family.findGlyphData('B', EpdFontFamily::BOLD).glyph);
-    assert(!family.findGlyphData('?', EpdFontFamily::REGULAR).glyph);
+    assert(family.findGlyphData(decoded, 'B', EpdFontFamily::BOLD).glyph);
+    assert(!family.findGlyphData(decoded, '?', EpdFontFamily::REGULAR).glyph);
     for (unsigned pass = 0; pass < 100; ++pass) {
       for (uint32_t cp = 0x41; cp <= 0x5A; ++cp) {
-        const auto* glyph = font.getEpdFont(pass % 2)->getGlyph(cp);
+        const auto* glyph = font.getEpdFont(pass % 2)->getGlyph(decoded, cp);
         assert(glyph && font.getOverflowBitmap(glyph)[0] == 0x80);
         assert(glyph->advanceX == advance(cp - 0x41, pass % 2));
       }
@@ -840,7 +905,7 @@ void contentSizeChecks(const std::string& path) {
     assert(arrayBytes() == baseline && arrayCalls == allocationCalls);
     font.releaseForLowMemory();
     assert(font.prewarm("AB", 3) == 0);
-    const auto* glyph = font.getEpdFont()->getGlyph(0x41);
+    const auto* glyph = font.getEpdFont()->getGlyph(decoded, 0x41);
     assert(glyph && font.getOverflowBitmap(glyph)[0] == 0x80);
     font.freeAll();
     clean(font);
@@ -867,7 +932,7 @@ void contentSizeChecks(const std::string& path) {
       out.seekp(96 + sizeof(EpdUnicodeInterval));
       out.write(reinterpret_cast<const char*>(&larger), sizeof(larger));
     }
-    assert(font.getEpdFont()->getGlyph(0x41) == nullptr);
+    assert(font.getEpdFont()->getGlyph(decoded, 0x41) == nullptr);
     font.freeAll();
     clean(font);
     fixture(path, {{0, table({{0x41, 0x5A}})}, {1, table({{0x41, 0x5A}})}});
@@ -894,17 +959,19 @@ void contentSizeChecks(const std::string& path) {
   }
   GfxRenderer renderer;
   SdCardFontManager manager;
+  manager.setContentSizeScales({192, 128});
   // Manager admission must read each selected file exactly once. The prior
   // separate preflight added a second scan of every optional glyph table.
-  int expectedReads = 0;
-  for (const uint8_t size : {12, 24, 8}) {
+  int expectedReads = 0, bodyReads = 0;
+  for (const uint8_t size : {16, 12, 8}) {
     SdCardFont font;
     readCalls = 0;
-    assert(font.load(family.findFile(size)->path.c_str(), size == 12 ? 0 : limit));
+    assert(font.load(family.findFile(size)->path.c_str(), size == 16 ? 0 : limit));
+    if (size == 16) bodyReads = readCalls;
     expectedReads += readCalls;
   }
   readCalls = 0;
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   assert(readCalls == expectedReads);
   const int highId = manager.getFontId(family.name);
   size_t scratchOwners = 0, scratchBorrowers = 0;
@@ -918,7 +985,7 @@ void contentSizeChecks(const std::string& path) {
   for (const auto& [id, font] : renderer.getFontMap()) assert(font.sizeFamilyId() == highId);
   // Reordered/rounded CSS hints request the same installed sizes. A low-heap
   // reentry must reuse this live profile instead of rerunning admission.
-  assert(manager.setContentSizeScales({192, 512}));
+  assert(manager.setContentSizeScales({128, 192}));
   const int reads = readCalls;
   freeHeap = 97 * 1024;
   maxAllocHeap = 49 * 1024;
@@ -926,40 +993,40 @@ void contentSizeChecks(const std::string& path) {
   assert(manager.getFontId(family.name) == highId && readCalls == reads);
   freeHeap = maxAllocHeap = 1024 * 1024;
   manager.unloadAll(renderer);
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   assert(manager.getFontId(family.name) == highId);  // Same set, opposite load order.
-  assert(manager.setContentSizeScales({191, 513}));
+  assert(manager.setContentSizeScales({127, 193}));
   assert(manager.matchesContentSizeRequests(family));
   manager.setContentSizeScales({341, 299});
   assert(!manager.matchesContentSizeRequests(family));
-  manager.setContentSizeScales({512, 192});
+  manager.setContentSizeScales({192, 128});
   manager.unloadAll(renderer);
   assert(renderer.getFontMap().empty() && renderer.getSdCardFonts().empty());
   assert(arrayBytes() == 0);
   freeHeap = 97 * 1024;  // Enough for body, below reserve plus actual optional bytes.
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   const int lowId = manager.getFontId(family.name);
   assert(lowId != highId && renderer.getFontMap().size() == 1);
   assert(manager.matchesContentSizeRequests(family));  // Remembers skipped requests too.
-  manager.setContentSizeScales({192, 512});
+  manager.setContentSizeScales({128, 192});
   freeHeap = 1024 * 1024;
   assert(manager.matchesContentSizeRequests(family) && manager.getFontId(family.name) == lowId);
-  manager.setContentSizeScales({512, 192});
+  manager.setContentSizeScales({192, 128});
   manager.unloadAll(renderer);
   freeHeap = 1024 * 1024;
   maxAllocHeap = 49 * 1024;  // Fragmented heap must also decline optional sizes.
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   assert(manager.getFontId(family.name) == lowId && renderer.getFontMap().size() == 1);
   manager.unloadAll(renderer);
   maxAllocHeap = 1024 * 1024;
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   assert(manager.getFontId(family.name) == highId);
   manager.unloadAll(renderer);
   // Real byte costs admit small fonts that the old fixed 12KB allowance
   // rejected, while still leaving the full 96KB/48KB reserves.
   freeHeap = 110 * 1024;
   maxAllocHeap = 62 * 1024;
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   assert(manager.getFontId(family.name) == highId && renderer.getFontMap().size() == 3);
   const size_t optionalBytes = arrayBytes() - sizeof(SdCardFont::PerStyle::BmpInterval16) +
                                2 * (sizeof(SdCardFont) + 512);  // Objects and registration overhead.
@@ -971,70 +1038,54 @@ void contentSizeChecks(const std::string& path) {
   freeHeapProbe = []() -> uint32_t {
     return arrayBytes() > sizeof(SdCardFont::PerStyle::BmpInterval16) ? 95U * 1024U : freeHeap;
   };
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   assert(manager.getFontId(family.name) == lowId && renderer.getFontMap().size() == 1);
   manager.unloadAll(renderer);
   freeHeapProbe = nullptr;
-  // Book-aware content choices remain limited to two budgeted font objects.
-  // Changing the preferences changes the identity, and a dictionary-style
-  // unload/reload must restore that same identity and actual size set.
-  assert(manager.setContentSizeScales({341, 299}));
-  assert(!manager.matchesContentSizeRequests(family));
-  assert(!manager.setContentSizeScales({341, 299}));
-  assert((manager.contentSizeTargetsForBody(12) == std::array<uint8_t, 2>{16, 14}));
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  // A CSS enlargement cannot cause a file read, even with a matching
+  // 24pt file installed and ample RAM. Smaller sizes can still load.
+  assert(manager.setContentSizeScales({384, 160}));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   const int bookId = manager.getFontId(family.name);
-  assert(bookId != highId && renderer.getFontMap().size() == 3);
+  assert(bookId != highId && renderer.getFontMap().size() == 2);
   for (const auto& [id, font] : renderer.getFontMap()) {
     assert(font.sizeFamilyId() == bookId);
-    assert(font.pointSize() == 12 || font.pointSize() == 14 || font.pointSize() == 16);
+    assert(font.pointSize() == 10 || font.pointSize() == 16);
   }
+  assert(manager.setContentSizeScales({512, 160}));
+  assert(manager.matchesContentSizeRequests(family));  // Only the larger hint changed.
   manager.unloadAll(renderer);
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   assert(manager.getFontId(family.name) == bookId);
   manager.unloadAll(renderer);
-  freeHeap = 97 * 1024;
-  assert(manager.loadFamilyClosest(family, renderer, 12));
-  assert(renderer.getFontMap().size() == 1 && manager.getFontId(family.name) == lowId);
+  assert(manager.setContentSizeScales({384, 224}));
+  // Dictionary return uses these same targets before it searches the SD card.
+  assert((manager.contentSizeTargetsForBody(16) == std::array<uint8_t, 2>{0, 14}));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
+  assert(renderer.getFontMap().size() == 2);
   manager.unloadAll(renderer);
-  freeHeap = 1024 * 1024;
-  assert(manager.loadFamilyClosest(family, renderer, 10));
-  assert(renderer.getFontMap().size() == 3);
-  // An even-only family rounds the 13pt growth target up, consistently with
-  // the renderer, while retaining the exact 12pt subheading size.
-  for (const auto& [id, font] : renderer.getFontMap())
-    assert(font.pointSize() == 10 || font.pointSize() == 12 || font.pointSize() == 14);
+  assert(manager.setContentSizeScales({384, 320}));
+  readCalls = 0;
+  assert(manager.loadFamilyClosest(family, renderer, 16));
+  assert(readCalls == bodyReads);
+  assert(manager.getFontId(family.name) == lowId && renderer.getFontMap().size() == 1);
   manager.unloadAll(renderer);
-  manager.setContentSizeScales({512, 192});
-  // Variant replacement must invalidate the body identity even at the same size.
+  manager.setContentSizeScales({192, 128});
+  // Replacing a smaller variant must still invalidate the body identity.
   {
-    std::fstream out(family.files.back().path, std::ios::in | std::ios::out | std::ios::binary);
+    std::fstream out(family.findFile(8)->path, std::ios::in | std::ios::out | std::ios::binary);
     out.seekp(32 + 12);
     out.put(21);
   }
-  assert(manager.loadFamilyClosest(family, renderer, 12));
+  assert(manager.loadFamilyClosest(family, renderer, 16));
   assert(manager.getFontId(family.name) != highId);
-  manager.unloadAll(renderer);
-  assert(arrayBytes() == 0 && openFiles == 0);
-  // A tied but unsupported 45pt file must not displace supported 43pt growth.
-  for (const uint8_t size : {22, 43, 45}) {
-    const std::string file = path + std::to_string(size);
-    fixture(file, {{0, table({{0x41, 0x5A}})}});
-    family.files.push_back({file, size, 0});
-  }
-  assert(manager.loadFamilyClosest(family, renderer, 22));
-  bool found43 = false;
-  for (const auto& [id, font] : renderer.getFontMap()) {
-    assert(font.pointSize() != 45);
-    found43 |= font.pointSize() == 43;
-  }
-  assert(found43);
   manager.unloadAll(renderer);
   assert(arrayBytes() == 0 && openFiles == 0);
   for (const auto& file : family.files) std::filesystem::remove(file.path);
 }
 
 void upstreamFontTests(const std::string& path) {
+  EpdGlyph decoded;
   // Corrupt length, out-of-file bitmap, and 32-bit offset wrap must all be blank
   // through direct metrics, prewarm, and on-demand/lean-content loading.
   for (int damage = 0; damage < 3; ++damage) {
@@ -1060,13 +1111,13 @@ void upstreamFontTests(const std::string& path) {
       assert(!SdCardFont::takeCorruptGlyphNotice());
       assert(font.buildAdvanceTable("ABCD", 1) == 0);
       assert(font.prewarm("ABCD", 1) == (lean ? 0 : 1));  // fixture has no replacement glyph
-      const auto* bad = font.getEpdFont()->getGlyph('B');
+      const auto* bad = font.getEpdFont()->getGlyph(decoded, 'B');
       assert(bad && bad->width == 0 && bad->dataLength == 0 && bad->advanceX == 0);
-      const auto* good = font.getEpdFont()->getGlyph('A');
+      const auto* good = font.getEpdFont()->getGlyph(decoded, 'A');
       assert(good && good->dataLength == 1 && good->width == 1);
       assert(!SdCardFont::takeCorruptGlyphNotice());
       font.clearPersistentCache();
-      bad = font.getEpdFont()->getGlyph('B');
+      bad = font.getEpdFont()->getGlyph(decoded, 'B');
       assert(bad && bad->dataLength == 0);
     }
   }
@@ -1113,6 +1164,7 @@ void upstreamFontTests(const std::string& path) {
 }
 
 int main() {
+  EpdGlyph decoded;
   auto dir = std::filesystem::temp_directory_path() / "crossink-font-interval-tests";
   std::filesystem::create_directories(dir);
   const auto path = (dir / "test.cpfont").string();
@@ -1185,7 +1237,7 @@ int main() {
         "Mixed fixture: 3 distinct tables x (3 BMP + 2 full): old=180 B new=%zu B saved=54 B (table payload only)\n",
         arrayBytes());
     assert(font.prewarm("A\xF0\x90\x80\x80", 0x03, true) == 0);
-    assert(font.getEpdFont(0)->getGlyph(0x10000)->advanceX == advance(reference(mixed, 0x10000), 0));
+    assert(font.getEpdFont(0)->getGlyph(decoded, 0x10000)->advanceX == advance(reference(mixed, 0x10000), 0));
     const uint32_t cps[] = {0x41, 0x10000};
     assert(font.buildAdvanceTableForCodepoints(cps, 2, false, false, 0x03) == 0);
     assert(font.getAdvance(0x10000, 1) == advance(reference(mixed, 0x10000), 1));
@@ -1257,14 +1309,14 @@ int main() {
       SdCardFont::MetricsScope metrics(&body);
       for (int row = 0; row < 100; ++row) {
         for (unsigned char cp = 'a'; cp <= 'z'; ++cp) {
-          const auto* glyph = body.getEpdFont()->getGlyph(cp);
+          const auto* glyph = body.getEpdFont()->getGlyph(decoded, cp);
           assert(glyph && glyph->advanceX == advance(cp, 0));
         }
       }
     }
     // Cold metadata reads only. The same workload read 5,200 records on RC-3.
     assert(readCalls - before == 26);
-    const auto* glyph = body.getEpdFont()->getGlyph('z');
+    const auto* glyph = body.getEpdFont()->getGlyph(decoded, 'z');
     assert(glyph && body.getOverflowBitmap(glyph)[0] == 'z');
     body.releaseForLowMemory(true);
     assert(!body.contentMetrics_);
@@ -1274,19 +1326,20 @@ int main() {
       SdCardFont::MetricsScope metrics(&body);
       const int startReads = readCalls;
       const int startAllocations = arrayCalls;
-      const auto* measured = body.getEpdFont()->getGlyph('a');
+      const auto* measured = body.getEpdFont()->getGlyph(decoded, 'a');
       assert(measured && measured->advanceX == advance('a', 0));
       assert(!body.contentMetrics_);
       assert(!body.getOverflowBitmap(measured));
-      assert(body.getEpdFont()->getGlyph('a') == measured);
+      assert(body.getEpdFont()->getGlyph(decoded, 'a') == measured);
       assert(readCalls == startReads + 1);         // One metadata record, no pixels.
       assert(arrayCalls == startAllocations + 1);  // Only the failed optional-cache allocation.
     }
     failArrayCall = -1;
-    const auto* drawn = body.getEpdFont()->getGlyph('a');
+    const auto* drawn = body.getEpdFont()->getGlyph(decoded, 'a');
     assert(drawn && body.getOverflowBitmap(drawn)[0] == 'a');
   }
   bodyMetricsCacheSaturationChecks(path);
+  bitmapReclamationChecks(path);
   contentCacheCollisionChecks(path);
   compactContentBudgetChecks(path);
   sharedContentScratchChecks(path);

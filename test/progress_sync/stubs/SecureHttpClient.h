@@ -18,6 +18,7 @@ inline struct TestHttp {
   std::vector<std::string> urls;
   std::vector<TestReply> replies;
   std::string url;
+  unsigned timeout = 0;
   bool validUrl = true, connected = false;
   size_t streamedBytes = 0;
 } testHttp;
@@ -29,7 +30,7 @@ class SecureHttpClient {
   ~SecureHttpClient() { end(); }
   void end() { testHttp.connected = false; }
   void setInsecure() {}
-  void setTimeout(unsigned) {}
+  void setTimeout(unsigned value) { testHttp.timeout = value; }
   bool begin(const std::string& url) {
     testHttp.url = url;
     return testHttp.validUrl;
@@ -37,10 +38,10 @@ class SecureHttpClient {
   template <class Value>
   void addHeader(const char*, const Value&) {}
   int GET(const Callback& callback, const AbortCallback& abort = nullptr) {
-    if (abort && abort()) return -1;
     const size_t i = testHttp.urls.size();
     testHttp.urls.push_back(testHttp.url);
     const auto& reply = testHttp.replies.at(std::min(i, testHttp.replies.size() - 1));
+    if (abort && abort()) return -1;
     testHttp.connected = true;
     status = reply.status;
     complete = reply.complete;

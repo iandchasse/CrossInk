@@ -765,6 +765,13 @@ bool HalPowerManager::updateBatteryDisplay() {
   return previous != batteryDisplay.shown();
 }
 #endif
+bool HalPowerManager::readBatteryPercentage(uint16_t& percent) const {
+#if FREEINK_DEVICE_PICCO
+  const BatterySampleLock lock(modeMutex);
+#endif
+  static const BatteryMonitor battery;
+  return battery.readPercentageChecked(percent);
+}
 
 uint16_t HalPowerManager::getBatteryPercentage() const {
 #if FREEINK_DEVICE_PICCO && !FREEINK_DEVICE_SILKSCREEN

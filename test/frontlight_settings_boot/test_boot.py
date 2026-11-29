@@ -96,6 +96,7 @@ int main(int argc, char** argv) {
   frontlight_test::warmChannel = mode != "mono";
   SETTINGS.path = argv[2];
   const bool restoreLightOn = std::string(argv[3]) == "on";
+  constexpr bool cablePreparation = false;
 ''' + '\n'.join(calls) + r'''
   assert(frontlight_test::begins == 1);  // Applying settings must not reinitialize the driver.
   assert(Frontlight.present() == frontlight_test::fitted);

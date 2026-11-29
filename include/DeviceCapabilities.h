@@ -4,6 +4,7 @@
 #include <CrossInkHalFrontlight.h>
 #include <HalDisplay.h>
 #include <HalGPIO.h>
+#include <Memory.h>
 
 #include <cstdint>
 #include <iterator>
@@ -106,6 +107,14 @@ inline bool deviceHasX3Panel() {
   return display.isX3Panel();
 #endif
 }
+inline bool deviceSupportsChargePreparation() {
+#if FREEINK_MCU_C3 || defined(SIMULATOR)
+  return true;
+#else
+  return psramHeapAvailable();
+#endif
+}
+
 
 // Picco's physical slide switch locks screen input across the whole app.
 // Host tests can exercise this policy without enabling Picco hardware drivers.
