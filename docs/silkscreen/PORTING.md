@@ -1,5 +1,49 @@
 # Silkscreen port of CrossInk
 
+## Latest sync: 2026-12-08
+
+Merged official `crossink/development` through `8d46f461` (53 incoming
+commits) in `8dffea5f`. The reviewed integration is `88d7c20e`; both readers
+now pin shared SDK `246bee47`, which includes FreeInk `main` through
+`07e4430e` (16 incoming commits). CrossPoint also includes `develop` through
+`59ac4d9f` (32 incoming commits). The older port records below are historical.
+
+The normal 4.26-inch UC8279 path uses the owner-tested manufacturer
+initialization, external B/W waveforms and zero-origin alignment with the
+existing X3 grayscale/AA banks. SSD1677 probing and its refresh toggle remain;
+the 3.68-inch driver recipe remains unchanged. See
+[MODULARITY.md](MODULARITY.md#current-800x480-uc8279-path-2026-12-08) for the
+driver choice, frame ownership and device checks. Both held 4.5-inch experiment
+bundles are preserved byte-for-byte.
+
+Preserved the reviewed battery, frontlight, sleep/wake, key and transfer
+contracts across the merge. Isolated recovery now runs the existing battery
+awake-limit policy, using a sleep path that does not save unloaded reader
+stores. Its watchdog deadline starts before the render lock, survives storage
+retries, and the initial wake release is consumed before later user input can
+disarm unattended wake. Ten recovery scenarios and three deliberate regression
+controls pass. Four independent initial reviews and one targeted follow-up are
+recorded in the CrossPoint task cache.
+
+All three CrossInk PlatformIO builds passed, including their source and linked
+watchdog checks; the 3.68-inch no-touch audit passed. Each retains five upstream
+narrowing warnings in UI rectangle construction; none comes from the new driver
+or recovery code. Selected native suites, dedicated battery/input/panel checks
+and the shared SDK host suites passed. Broader optional HAL native suites remain
+unavailable with their older incomplete host adapters; no pass is claimed for
+those suites. Final census: 42 surfaces added, 13 removed; the transfer wrappers
+retain cutoff/cancellation bounds and new cover actions remain accessible by key.
+
+Complete four-part bundles are in `../flash/crossink-silkscreen`,
+`../flash/crossink-silkscreen-batlog` and `../flash/crossink-silkscreen-368`
+relative to the firmware repository root. The shared archive is
+`../flash/silkscreen-upstream-sync-20261208.zip`. Each bundle records exact
+build-time source trees and the later corresponding source commits in
+`SOURCE-PROVENANCE.json`; embedded Git metadata names the build-time parents.
+Manifest offsets, OTA fit, hashes, archives and PowerShell syntax were checked.
+Final synced images still need device checks on both UC8279 variants, SSD1677,
+and 3.68-inch, including refresh transitions and repeated sleep/wake.
+
 This branch (`silkscreen`) ports [CrossInk](https://github.com/uxjulia/CrossInk) to **Silkscreen**, an open-hardware ESP32-S3 e-paper reader board:
 
 - ESP32-S3-WROOM-1-N16R8;
