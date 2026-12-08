@@ -27,7 +27,7 @@ class ButtonNavigator final {
   static const MappedInputManager* mappedInput;
 
   [[nodiscard]] bool shouldNavigateContinuously() const;
-  void onPressImpl(const Button* buttons, size_t count, const Callback& callback);
+  static void onPressImpl(const Button* buttons, size_t count, const Callback& callback);
   void onReleaseImpl(const Button* buttons, size_t count, const Callback& callback);
   void onContinuousImpl(const Button* buttons, size_t count, const Callback& callback);
 
@@ -42,10 +42,10 @@ class ButtonNavigator final {
   void onPressAndContinuous(const Buttons& buttons, const Callback& callback);
   void onPressAndContinuous(ButtonList buttons, const Callback& callback);
 
-  void onNextPress(const Callback& callback);
-  void onPreviousPress(const Callback& callback);
-  void onPress(const Buttons& buttons, const Callback& callback);
-  void onPress(ButtonList buttons, const Callback& callback);
+  static void onNextPress(const Callback& callback);
+  static void onPreviousPress(const Callback& callback);
+  static void onPress(const Buttons& buttons, const Callback& callback);
+  static void onPress(ButtonList buttons, const Callback& callback);
 
   void onNextRelease(const Callback& callback);
   void onPreviousRelease(const Callback& callback);

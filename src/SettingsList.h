@@ -631,10 +631,7 @@ inline constexpr size_t SLIDE_SWITCH_SETTINGS_COUNT = 1;
 inline constexpr size_t SLIDE_SWITCH_SETTINGS_COUNT = 0;
 #endif
 
-inline size_t getBaseSettingsCapacity() {
-  return BASE_SETTINGS_CAPACITY + 5 + SLIDE_SWITCH_SETTINGS_COUNT +
-         (FREEINK_DEVICE_SILKSCREEN && !FREEINK_SILKSCREEN_368 ? 1 : 0);
-}
+inline size_t getBaseSettingsCapacity() { return BASE_SETTINGS_CAPACITY + 7 + SLIDE_SWITCH_SETTINGS_COUNT + (FREEINK_DEVICE_SILKSCREEN && !FREEINK_SILKSCREEN_368 ? 1 : 0); }
 
 using SettingVisitor = void (*)(SettingInfo&&, void*);
 // Inspect or move each descriptor during the callback; borrowed references expire on return.
@@ -1086,7 +1083,7 @@ inline std::vector<SettingInfo> buildControlsSideButtonSettingsList(const std::v
 
 inline std::vector<SettingInfo> buildGroupedDisplaySettingsList(const std::vector<SettingInfo>& allSettings) {
   std::vector<SettingInfo> displaySettings;
-  displaySettings.reserve(11 + (FREEINK_DEVICE_SILKSCREEN && !FREEINK_SILKSCREEN_368 ? 1 : 0));
+  displaySettings.reserve(10 + (SETTINGS.slideSwitchControlsDarkMode() ? 0 : SETTINGS.darkModeScheduleEnabled ? 3 : 1) + (FREEINK_DEVICE_SILKSCREEN && !FREEINK_SILKSCREEN_368 ? 1 : 0));
 
   auto addDisplaySetting = [&](StrId nameId) {
     const auto it = std::find_if(allSettings.begin(), allSettings.end(),
@@ -1104,6 +1101,13 @@ inline std::vector<SettingInfo> buildGroupedDisplaySettingsList(const std::vecto
   displaySettings.push_back(SettingInfo::Action(StrId::STR_SCREEN_CALIBRATION, SettingAction::ScreenCalibration));
   addDisplaySetting(StrId::STR_REFRESH_FREQ);
   addDisplaySetting(StrId::STR_READER_DARK_MODE);
+  if (!SETTINGS.slideSwitchControlsDarkMode()) {
+    addDisplaySetting(StrId::STR_DARK_MODE_SCHEDULE);
+    if (SETTINGS.darkModeScheduleEnabled) {
+      addDisplaySetting(StrId::STR_DARK_MODE_ON_AT);
+      addDisplaySetting(StrId::STR_DARK_MODE_OFF_AT);
+    }
+  }
   addDisplaySetting(StrId::STR_UI_THEME);
   if (SETTINGS.supportsLibraryFileBrowserSwap()) {
     addDisplaySetting(StrId::STR_SWAP_LIBRARY_FILE_BROWSER);

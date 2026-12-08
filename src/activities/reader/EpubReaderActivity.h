@@ -8,6 +8,8 @@
 #include "BackgroundBuildMemoryGuard.h"
 #if CROSSINK_SCALABLE_FONTS
 #include <FontCacheManager.h>
+
+#include "IdleTtfLookahead.h"
 #endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -219,10 +221,8 @@ class EpubReaderActivity final : public Activity {
   FontCacheManager::IdleScalableJob idleTtfJob;
   std::atomic<bool> idleTtfReady{false};
   const Section* idleTtfSection = nullptr;
-  int idleTtfSpine = -1;
-  int idleTtfVisiblePage = -1;
+  IdleTtfLookahead idleTtfLookahead;
   int idleTtfFont = 0;
-  uint8_t idleTtfOffset = 1;
   void idlePrewarmTtf(int fontId, FontCacheManager& manager);
 #endif
   int idlePrewarmSpine = -1;
@@ -550,13 +550,14 @@ class EpubReaderActivity final : public Activity {
   void captureGlobalReaderSettings();
   void restoreGlobalReaderSettings();
   void loadBookReaderSettings();
-  void saveCurrentBookReaderSettings();
+  bool saveCurrentBookReaderSettings();
+  bool promoteBookReaderSettingsToGlobal();
   void saveDictionaryFontForBook(const char* familyName, uint8_t pointSize);
   void persistReaderSdFontSettings();
   bool saveGlobalSettingsPreservingBookOverrides();
   bool beginGlobalSettingsEdit();
   void endGlobalSettingsEdit();
-  static void saveReaderOptionsForBook(void* ctx);
+  static bool saveReaderOptionsForBook(void* ctx);
   static void saveDictionaryFontForBookReader(void* ctx, const char* familyName, uint8_t pointSize);
   static void persistReaderSdFontSettingsForBook(void* ctx);
   static void saveGlobalSettingsForBookReader(void* ctx);
@@ -608,6 +609,7 @@ class EpubReaderActivity final : public Activity {
   float getCurrentBookProgressPercent(float unavailable = 0.0f) const;
   // Caller holds RenderLock. Matches the status bar's chapter-group title.
   std::string currentChapterTitle() const;
+  void updateRecentBookEntry() const;
   void initializeCompletionPromptTrigger();
   bool isAtOrPastCompletionTrigger() const;
   bool shouldQueueCompletionPromptOnChapterExit() const;
@@ -629,11 +631,6 @@ class EpubReaderActivity final : public Activity {
   bool restoreSavedPosition(int deferredDepth = 0);
 
   BookLoadingFeedback openingFeedback;
-  bool showOpeningFeedback() {
-    if (!openingFeedback.showIfPending(renderer)) return false;
-    pagesUntilFullRefresh = 0;
-    return true;
-  }
 
  public:
   explicit EpubReaderActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::unique_ptr<Epub> epub,
@@ -720,7 +717,8 @@ class EpubReaderActivity final : public Activity {
   uint16_t getAutoPageTurnIntervalSeconds() const;
 
   static bool prepareBookWhileCharging(const std::string& path, GfxRenderer& renderer,
-                                       const SectionBuildOptions& options);
+                                       const SectionBuildOptions& options, bool (*beginWork)(void*) = nullptr,
+                                       void* workContext = nullptr);
 
   // Renders the last saved page to the frame buffer without flushing to display.
   // Used by SleepActivity to prepare the background for the overlay sleep mode.

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <utility>
 
 #include "CrossPointSettings.h"
@@ -93,6 +94,7 @@ void OpdsBookBrowserActivity::onEnter() {
   navigationHistory.clear();
   searchTemplate = "";
   searchBaseUrl.clear();
+  searchDescriptionUrl.clear();
   currentPath = "";
   selectorIndex = 0;
   errorMessage.clear();
@@ -107,13 +109,6 @@ void OpdsBookBrowserActivity::onEnter() {
   app.on(ACTION_DESCRIPTION, &OpdsBookBrowserActivity::onDescriptionEvent, this);
   app.setScreen(&OpdsBookBrowserActivity::rootScreen, this);
   requestUpdate();
-
-  if (!ensureEntryBuffer()) {
-    state = BrowserState::ERROR;
-    errorMessage = tr(STR_MEMORY_ERROR);
-    requestUpdate();
-    return;
-  }
 
 #ifdef SIMULATOR
   // Use deterministic catalog data so the UI can be exercised without WiFi or an OPDS server.
@@ -287,7 +282,7 @@ void OpdsBookBrowserActivity::loop() {
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
       navigateBack();
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
-      if (!searchTemplate.empty() && selectorIndex == 0) {
+      if (hasSearch() && selectorIndex == 0) {
         launchSearch();
         // The same Left release would otherwise step the selection to the last row below, so the list
         // is left that way when the search returns. Silkscreen only: other boards keep their behaviour.
@@ -389,7 +384,7 @@ void OpdsBookBrowserActivity::screenHeader(UiApp::ScreenType& screen, const bool
   if (useTouchBackHeader) {
     const Rect headerRect = TouchHeaderBackButton::headerRect(renderer, mappedInput);
     const auto backLayout = TouchHeaderBackButton::layout(headerRect);
-    const bool showSearch = withSearch && !searchTemplate.empty();
+    const bool showSearch = withSearch && hasSearch();
     TouchHeaderBackButton::draw(renderer, uiTarget, headerRect,
                                 server.name.empty() ? tr(STR_OPDS_BROWSER) : server.name.c_str(), false,
                                 showSearch ? static_cast<int>(backLayout.iconRect.width + 8) : 0);
@@ -420,7 +415,7 @@ void OpdsBookBrowserActivity::screenHeader(UiApp::ScreenType& screen, const bool
     fui::HeaderProps header;
     header.title = server.name.empty() ? tr(STR_OPDS_BROWSER) : server.name.c_str();
     header.borderEdges = fui::EdgeBottom;
-    if (withSearch && !searchTemplate.empty()) {
+    if (withSearch && hasSearch()) {
       header.trailingIcon = fui::bitmapFromIcon(icon_search_32);
       header.trailingAction = ACTION_SEARCH;
       // Optically align the icon with the title glyphs: text hangs low in its
@@ -584,7 +579,7 @@ void OpdsBookBrowserActivity::render(RenderLock&&) {
                                   !entries[selectorIndex].indirect && !entries[selectorIndex].unsupportedAcquisition)
                                      ? tr(STR_DOWNLOAD)
                                      : tr(STR_OPEN);
-      const char* searchLabel = (!searchTemplate.empty() && selectorIndex == 0) ? tr(STR_SEARCH) : tr(STR_DIR_UP);
+      const char* searchLabel = (hasSearch() && selectorIndex == 0) ? tr(STR_SEARCH) : tr(STR_DIR_UP);
       labels =
           mappedInput.mapLabels(mappedInput.withBackArrow(tr(STR_BACK)), confirmLabel, searchLabel, tr(STR_DIR_DOWN));
       break;
@@ -627,6 +622,7 @@ void OpdsBookBrowserActivity::showLoadingBeforeFetch() {
 
 void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   RenderLock lock;  // Loading is visible; publish the new feed and final state together.
+#ifdef SIMULATOR
   if (!ensureEntryBuffer()) {
     state = BrowserState::ERROR;
     errorMessage = tr(STR_MEMORY_ERROR);
@@ -634,9 +630,9 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     return;
   }
 
-#ifdef SIMULATOR
   clearEntries();
   searchTemplate = "simulator://search?query={searchTerms}";
+  searchDescriptionUrl.clear();
 
   if (path.empty()) {
     appendEntry(OpdsEntry{OpdsEntryType::NAVIGATION, "Browse fiction", "", "/fiction", ""});
@@ -676,32 +672,62 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
   // HttpDownloader can scope Basic auth even for legacy scheme-less entries.
   const std::string authorizationOrigin = UrlUtils::ensureProtocol(server.url);
   LOG_DBG("OPDS", "Fetching: %s", UrlUtils::forLog(url).c_str());
-  OpdsFeedParser parser(entries.get(), MAX_OPDS_FEED_ENTRIES);
-  parser.setPreferredLanguage(I18n::getInstance().getCode());
+  // Without PSRAM, give TLS first use of a large contiguous block. The previous
+  // page's 52-slot array otherwise sits in RAM even while the new response
+  // is negotiating TLS; its descriptions alone reserve about 13 KiB.
+  const bool deferEntries =
+      !psramHeapAvailable() && HttpRedirectPolicy::equalsIgnoreCase(std::string_view{url}.substr(0, 8), "https://");
+  if (deferEntries) entries.reset();
+
+  std::optional<OpdsFeedParser> parser;
+  bool entryAllocationFailed = false;
+  const auto prepareParser = [&]() {
+    if (!ensureEntryBuffer()) {
+      entryAllocationFailed = true;
+      return false;
+    }
+    parser.emplace(entries.get(), MAX_OPDS_FEED_ENTRIES);
+    parser->setPreferredLanguage(I18n::getInstance().getCode());
+    return true;
+  };
+
   HttpRequestDiagnostics diagnostics;
   HttpDownloader::Session requestSession;
   std::string finalFeedUrl;
   auto result = HttpDownloader::OK;
-  if (parser) {
+  if (deferEntries || prepareParser()) {
     HttpDownloader::DownloadOptions downloadOptions;
     downloadOptions.transport = HttpDownloader::Transport::WOLFSSL;
     downloadOptions.authorizationOrigin = authorizationOrigin;
     downloadOptions.session = &requestSession;
     downloadOptions.finalUrl = &finalFeedUrl;
+    downloadOptions.reserveFullRecord = deferEntries;
     result = catalogClient.get(
-        url, [&parser](const uint8_t* data, const size_t len) { return parser.write(data, len) == len; },
+        url,
+        [&](const uint8_t* data, const size_t len) {
+          if (!len) return true;
+          if (!parser && !prepareParser()) return false;
+          return parser->write(data, len) == len;
+        },
         server.username, server.password, std::move(downloadOptions), &diagnostics);
   }
-  parser.flush();  // Finalize before publishing or discarding the bounded entry array.
+  if (entryAllocationFailed) {
+    state = BrowserState::ERROR;
+    errorMessage = tr(STR_MEMORY_ERROR);
+    requestUpdate();
+    return;
+  }
+  if (parser) parser->flush();
 
   // A parser rejection is the cause of a callback-aborted download, rather
   // than a server/connectivity error. Do not hide it behind the HTTP result.
-  if (!parser && (result == HttpDownloader::OK || diagnostics.callbackRejected)) {
+  if ((!parser || !*parser) && (result == HttpDownloader::OK || diagnostics.callbackRejected)) {
     clearEntries();
     state = BrowserState::ERROR;
-    if (parser.getErrorReason() == OpdsParserError::BUFFER_MEMORY) {
+    const auto reason = parser ? parser->getErrorReason() : OpdsParserError::INVALID_INPUT;
+    if (reason == OpdsParserError::BUFFER_MEMORY) {
       errorMessage = tr(STR_OPDS_FEED_BUFFER_MEMORY_ERROR);
-    } else if (parser.getErrorReason() == OpdsParserError::PARSER_MEMORY) {
+    } else if (reason == OpdsParserError::PARSER_MEMORY) {
       errorMessage = tr(STR_MEMORY_ERROR);
     } else {
       errorMessage = tr(STR_PARSE_FEED_FAILED);
@@ -735,52 +761,26 @@ void OpdsBookBrowserActivity::fetchFeed(const std::string& path) {
     return;
   }
 
-  searchTemplate = parser.getSearchTemplate();
-  const std::string& feedBase = finalFeedUrl.empty() ? url : finalFeedUrl;
-  searchBaseUrl = feedBase;
-  if (searchTemplate.empty() && !parser.getSearchDescriptionUrl().empty()) {
-    const auto descriptionUrl = UrlUtils::resolveReference(feedBase, parser.getSearchDescriptionUrl());
+  searchTemplate = parser->getSearchTemplate();
+  searchBaseUrl = finalFeedUrl.empty() ? url : finalFeedUrl;
+  searchDescriptionUrl.clear();
+  if (searchTemplate.empty() && !parser->getSearchDescriptionUrl().empty()) {
+    const auto descriptionUrl = UrlUtils::resolveReference(searchBaseUrl, parser->getSearchDescriptionUrl());
     HttpRedirectPolicy::Url feedOrigin, descriptionOrigin;
-    // Linked discovery cannot downgrade an HTTPS catalog. Credentials remain
-    // scoped to the configured origin, even for a legitimate external descriptor.
-    if (HttpRedirectPolicy::parseUrl(feedBase, feedOrigin) &&
+    if (HttpRedirectPolicy::parseUrl(searchBaseUrl, feedOrigin) &&
         HttpRedirectPolicy::parseUrl(descriptionUrl, descriptionOrigin) &&
         HttpRedirectPolicy::isAllowedRedirect(feedOrigin, descriptionOrigin)) {
-      OpenSearchDescParser description;
-      HttpDownloader::DownloadOptions options;
-      options.transport = HttpDownloader::Transport::WOLFSSL;
-      options.authorizationOrigin = authorizationOrigin;
-      options.session = &requestSession;
-      options.maxBytes = 16 * 1024;
-      std::string finalDescriptionUrl;
-      options.finalUrl = &finalDescriptionUrl;
-      const auto fetched = catalogClient.get(
-          descriptionUrl,
-          [&description](const uint8_t* bytes, size_t size) { return description.write(bytes, size) == size; },
-          server.username, server.password, options);
-      description.flush();
-      if (fetched == HttpDownloader::OK && !description.error() && !description.getTemplate().empty()) {
-        const std::string& descriptionBase = finalDescriptionUrl.empty() ? descriptionUrl : finalDescriptionUrl;
-        const auto resolved =
-            UrlUtils::resolveReference(descriptionBase, expandOpdsSearchTemplate(description.getTemplate(), ""));
-        HttpRedirectPolicy::Url target;
-        if (HttpRedirectPolicy::parseUrl(resolved, target) &&
-            HttpRedirectPolicy::isAllowedRedirect(feedOrigin, target)) {
-          searchTemplate = description.getTemplate();
-          searchBaseUrl = descriptionBase;
-        }
-      } else
-        LOG_ERR("OPDS", "Linked search description unavailable");
+      searchDescriptionUrl = descriptionUrl;
     }
   }
   requestSession.reset();
-  const auto& nextUrl = parser.getNextPageUrl();
-  const auto& prevUrl = parser.getPrevPageUrl();
-  entryCount = parser.getEntryCount();
+  const auto& nextUrl = parser->getNextPageUrl();
+  const auto& prevUrl = parser->getPrevPageUrl();
+  entryCount = parser->getEntryCount();
   for (size_t i = 0; i < entryCount; ++i) {
     if (entries[i].type == OpdsEntryType::NAVIGATION) replaceFolderEmoji(entries[i].title);
   }
-  if (parser.wasTruncated()) {
+  if (parser->wasTruncated()) {
     LOG_DBG("OPDS", "Feed truncated to %zu entries", entryCount);
   }
 
@@ -1160,6 +1160,7 @@ void OpdsBookBrowserActivity::restoreCatalogAfterDownload() {
 }
 
 void OpdsBookBrowserActivity::launchSearch() {
+  if (!hasSearch()) return;
   state = BrowserState::SEARCH_INPUT;
   requestUpdate();
 
@@ -1174,13 +1175,68 @@ void OpdsBookBrowserActivity::launchSearch() {
   });
 }
 
+bool OpdsBookBrowserActivity::ensureSearchTemplate() {
+  if (!searchTemplate.empty()) return true;
+  if (searchDescriptionUrl.empty()) return false;
+
+  // Only pay for a second connection when someone searches. The caller has
+  // already hidden and cleared the old catalog, so HTTPS can reclaim its
+  // fixed-size entry array on devices without PSRAM.
+  if (!psramHeapAvailable() &&
+      HttpRedirectPolicy::equalsIgnoreCase(std::string_view{searchDescriptionUrl}.substr(0, 8), "https://")) {
+    entries.reset();
+  }
+  const auto authorizationOrigin = UrlUtils::ensureProtocol(server.url);
+  OpenSearchDescParser description;
+  HttpDownloader::DownloadOptions options;
+  options.transport = HttpDownloader::Transport::WOLFSSL;
+  options.authorizationOrigin = authorizationOrigin;
+  options.maxBytes = 16 * 1024;
+  std::string finalDescriptionUrl;
+  options.finalUrl = &finalDescriptionUrl;
+  const auto fetched = catalogClient.get(
+      searchDescriptionUrl,
+      [&description](const uint8_t* bytes, size_t size) { return description.write(bytes, size) == size; },
+      server.username, server.password, options);
+  description.flush();
+  if (fetched != HttpDownloader::OK || description.error() || description.getTemplate().empty()) {
+    LOG_ERR("OPDS", "Linked search description unavailable");
+    return false;
+  }
+
+  HttpRedirectPolicy::Url feedOrigin, descriptionOrigin, target;
+  const auto resolved =
+      UrlUtils::resolveReference(finalDescriptionUrl, expandOpdsSearchTemplate(description.getTemplate(), ""));
+  if (!HttpRedirectPolicy::parseUrl(searchBaseUrl, feedOrigin) ||
+      !HttpRedirectPolicy::parseUrl(finalDescriptionUrl, descriptionOrigin) ||
+      !HttpRedirectPolicy::isAllowedRedirect(feedOrigin, descriptionOrigin) ||
+      !HttpRedirectPolicy::parseUrl(resolved, target) || !HttpRedirectPolicy::isAllowedRedirect(feedOrigin, target)) {
+    LOG_ERR("OPDS", "Linked search description or template violates redirect policy");
+    return false;
+  }
+
+  searchTemplate = description.getTemplate();
+  searchBaseUrl = std::move(finalDescriptionUrl);
+  return true;
+}
+
 void OpdsBookBrowserActivity::performSearch(const std::string& query) {
-  if (query.empty() || searchTemplate.empty()) {
+  if (query.empty() || !hasSearch()) {
     state = BrowserState::BROWSING;
     requestUpdate();
     return;
   }
 
+  showLoadingBeforeFetch();
+  {
+    RenderLock lock;
+    if (!ensureSearchTemplate()) {
+      state = BrowserState::ERROR;
+      errorMessage = tr(STR_LIBRARY_SEARCH_FAILED);
+      requestUpdate();
+      return;
+    }
+  }
   const std::string expanded = expandOpdsSearchTemplate(searchTemplate, opdsPercentEncode(query));
   const std::string feedUrl =
       searchBaseUrl.empty() ? UrlUtils::buildUrl(UrlUtils::ensureProtocol(server.url), currentPath) : searchBaseUrl;
@@ -1188,8 +1244,6 @@ void OpdsBookBrowserActivity::performSearch(const std::string& query) {
 
   navigationHistory.push_back(currentPath);
   currentPath = url;
-
-  showLoadingBeforeFetch();
   fetchFeed(url);
 }
 

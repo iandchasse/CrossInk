@@ -486,7 +486,8 @@ EpubReaderDrawerActivity::EpubReaderDrawerActivity(
     GlobalSettingsEditCallback endGlobalSettingsEditCallback, void* endGlobalSettingsEditContext,
     const char* dictionaryFontFamilyName, const uint8_t dictionaryFontPointSize, const bool hasDictionaryFontOverride,
     DictionaryFontChangedCallback dictionaryFontChangedCallback, void* dictionaryFontChangedContext,
-    const ReaderDrawerState initialState, std::unique_ptr<EpubReaderPreviewModel> ownedPreviewModel)
+    const ReaderDrawerState& initialState, std::unique_ptr<EpubReaderPreviewModel> ownedPreviewModel,
+    const bool hasBookReaderOverrides)
     : Activity("EpubReaderDrawer", renderer, mappedInput),
       epub(std::move(epub)),
       previewModel(previewModel),
@@ -511,6 +512,7 @@ EpubReaderDrawerActivity::EpubReaderDrawerActivity(
       isCurrentPageBookmarked(isCurrentPageBookmarked),
       isBookCompleted(isBookCompleted),
       showReadingPaceReset(showReadingPaceReset),
+      hasBookReaderOverrides(hasBookReaderOverrides),
       automaticPageTurnActive(automaticPageTurnActive),
       autoPageTurnIntervalSeconds(std::clamp(autoPageTurnIntervalSeconds, READER_AUTO_PAGE_TURN_MIN_SECONDS,
                                              READER_AUTO_PAGE_TURN_MAX_SECONDS)),
@@ -542,6 +544,17 @@ EpubReaderDrawerActivity::EpubReaderDrawerActivity(
   previewDirty = !mappedInput.hasTouchHardware();
 }
 
+void EpubReaderDrawerActivity::refreshRootRows() {
+  const ReaderDrawerCatalog catalog = makeReaderDrawerCatalog(
+      {hasFootnotes, hasDictionary, hasBookmarks, hasClippings, showReadingPaceReset, stablePageCount > 0,
+       keyNavigation(), globalStatsEnabled, bookStatsEnabled, hasBookReaderOverrides,
+       frontlightPanelFromKeys(), boardKeepsKeysBesideTouch()});
+  for (size_t tab = 0; tab < rootRows.size(); ++tab) {
+    rootRows[tab].reserve(catalog[tab].count);
+    rootRows[tab].assign(catalog[tab].items.begin(), catalog[tab].items.begin() + catalog[tab].count);
+  }
+}
+
 void EpubReaderDrawerActivity::onEnter() {
   Activity::onEnter();
   // Only the full-screen button drawer displays the book/chapter summary.
@@ -551,22 +564,8 @@ void EpubReaderDrawerActivity::onEnter() {
   }
   if (mappedInput.hasTouchHardware()) mappedInput.setReaderTouchscreenOverride(true);
 
-  // Reading Stats, Sync Progress, Nearby Position Sync and Send Nearby Book are
-  // rows of the key menu. A touch unit with keys has no other in-book route to
-  // them (the light panel's tiles need a Home key to open), so it lists them too. For the
-  // same reason its Settings tab lists Light Controls, the panel's only route from a book,
-  // and its More tab lists Night mode, whose only other routes are Settings and a shortcut.
-  const ReaderDrawerCatalog catalog = makeReaderDrawerCatalog(
-      {hasFootnotes, hasDictionary, hasBookmarks, hasClippings, showReadingPaceReset, stablePageCount > 0,
-       keyNavigation(), globalStatsEnabled, bookStatsEnabled, frontlightPanelFromKeys(), boardKeepsKeysBesideTouch()});
-  for (size_t tab = 0; tab < rootRows.size(); ++tab) {
-    rootRows[tab].reserve(catalog[tab].count);
-    rootRows[tab].assign(catalog[tab].items.begin(), catalog[tab].items.begin() + catalog[tab].count);
-  }
+  refreshRootRows();
   if (keyNavigation()) {
-    // A keys-only reader starts on its tab bar. A touch unit with keys starts
-    // with the row cursor showing, so the first Confirm never acts on a row that
-    // nobody can see and the first arrow does not skip the first row.
     buttonFocusActive = state.pane != ReaderDrawerPane::Root || mappedInput.hasTouchHardware();
     if (state.pane == ReaderDrawerPane::Root) {
       const auto count = rootRows[static_cast<size_t>(state.tab)].size();
@@ -725,27 +724,25 @@ void EpubReaderDrawerActivity::discoverDictionaries() {
 
 void EpubReaderDrawerActivity::commitSettings() {
   if (!settingsChanged) return;
-  // A touch build on a board that keeps its keys (Silkscreen) has this menu with
-  // no preview model at all while its touch panel is absent: the preview exists
-  // only for touch hardware. Nothing then sets lastGoodPreviewSettings, so the
-  // rollback below would throw away every SD font choice. Other boards keep it.
 #if CROSSINK_APP_CAP_TOUCH
   const bool noPreviewByDesign = boardHasFrontButtons() && !previewModel && !ownedPreviewModel;
 #else
   constexpr bool noPreviewByDesign = false;
 #endif
-  if (!mappedInput.hasTouchHardware() && !noPreviewByDesign && draft.sdFontFamilyName[0] != '\0' &&
-      (draft.sdFontFamilyName != lastGoodPreviewSettings.sdFontFamilyName ||
-       draft.readerFontPointSize != lastGoodPreviewSettings.readerFontPointSize)) {
-    // A queued preview may not have rendered before Back or an external exit.
-    // Save only an SD font whose preview already loaded and prewarmed.
-    LOG_ERR("ERDM", "Selected SD font was not previewed; retaining previous reader font");
-    restoreReaderDraftFont(draft, lastGoodPreviewSettings);
-    state.pendingFontIndex = -1;
-  }
+  // A render may still be borrowing SETTINGS to draw its preview. Let it
+  // restore the live settings before saving the book's final selection.
+  std::optional<RenderLock> lock;
+  if (!RenderLock::heldByCurrentTask()) lock.emplace();
+  if (!mappedInput.hasTouchHardware() && !noPreviewByDesign) restoreUnpreviewedSdFamily(draft, lastGoodPreviewSettings);
   applySettings(draft);
   if (saveReaderSettingsCallback) {
-    saveReaderSettingsCallback(saveReaderSettingsContext);
+    const bool hasOverrides = saveReaderSettingsCallback(saveReaderSettingsContext);
+    // Leaving Safe Mode can restore saved choices for other fields.
+    draft = captureSettings();
+    if (hasBookReaderOverrides != hasOverrides) {
+      hasBookReaderOverrides = hasOverrides;
+      refreshRootRows();
+    }
   } else if (!SETTINGS.saveToFile()) {
     LOG_ERR("ERDM", "Failed to persist touch reader settings");
   }
@@ -829,8 +826,6 @@ void EpubReaderDrawerActivity::closeAndReturn(const bool cancelled, const EpubRe
 #endif
   const bool changed = didChangeSettings;
   commitSettings();
-  ownedPreviewModel.reset();
-  if (!mappedInput.hasTouchHardware()) previewModel = nullptr;
   MenuResult menu{cancelled ? -1 : static_cast<int>(action), draft.orientation, changed};
   menu.drawerState = state;
   menu.changeMask = changeMask;
@@ -1074,7 +1069,7 @@ bool EpubReaderDrawerActivity::showsSamplePreview() const {
 }
 
 bool EpubReaderDrawerActivity::showsSamplePreviewAaNote(const ReaderSettingsDraft& settings) const {
-  return CROSSINK_APP_READER_SAMPLE_PREVIEW && state.pane == ReaderDrawerPane::FontFamily && settings.textAntiAliasing;
+  return state.pane == ReaderDrawerPane::FontFamily && settings.textAntiAliasing;
 }
 
 bool EpubReaderDrawerActivity::samplePreviewBesideControls() const {
@@ -1439,24 +1434,32 @@ void EpubReaderDrawerActivity::buildSpacingPane(UiApp::ScreenType& screen) {
   line.decrement = ACTION_STEP;
   line.increment = ACTION_STEP;
   configureReaderSliderScale(line, "70%", "200%");
-  ReaderSliderRowProps word;
-  word.label = tr(STR_WORD_SPACING);
-  word.value = wordSpacingValue(draft.wordSpacing);
-  word.sliderValue =
-      byteToPermille(WordSpacing::sliderValue(draft.wordSpacing), 0, CrossPointSettings::MAX_WORD_SPACING);
-  word.max = 1000;
-  word.sliderAction = ACTION_SLIDER + 3;
-  word.decrement = ACTION_STEP + 3;
-  word.increment = ACTION_STEP + 3;
-  configureReaderSliderScale(word, "-4", "4");
-  line.compact = word.compact = CROSSINK_APP_READER_SAMPLE_PREVIEW && samplePreviewBesideControls();
+  const bool compact = CROSSINK_APP_READER_SAMPLE_PREVIEW && samplePreviewBesideControls();
+  const bool touch = mappedInput.hasTouchHardware();
+  const bool wordFocused = keyNavigation() && buttonSliderState.focus == 1;
+  // Cppcheck 2.11 misses the read through the templated dual-row renderer below.
+  // cppcheck-suppress unreadVariable
+  ReaderSliderRowProps word{
+      .label = tr(STR_WORD_SPACING),
+      .value = wordSpacingValue(draft.wordSpacing),
+      .minimumLabel = "-4",
+      .maximumLabel = "4",
+      .sliderValue =
+          byteToPermille(WordSpacing::sliderValue(draft.wordSpacing), 0, CrossPointSettings::MAX_WORD_SPACING),
+      .max = 1000,
+      .sliderAction = ACTION_SLIDER + 3,
+      .decrement = ACTION_STEP + 3,
+      .increment = ACTION_STEP + 3,
+      .captionGap = COMPACT_SLIDER_CAPTION_GAP,
+      .compact = compact,
+      .focused = wordFocused,
+      .editing = wordFocused && buttonSliderState.editing,
+  };
+  line.compact = compact;
   line.captionGap = COMPACT_SLIDER_CAPTION_GAP;
-  word.captionGap = COMPACT_SLIDER_CAPTION_GAP;
   line.focused = keyNavigation() && buttonSliderState.focus == 0;
-  word.focused = keyNavigation() && buttonSliderState.focus == 1;
   line.editing = line.focused && buttonSliderState.editing;
-  word.editing = word.focused && buttonSliderState.editing;
-  if (mappedInput.hasTouchHardware()) alignReaderSliderLabels(screen, line, word);
+  if (touch) alignReaderSliderLabels(screen, line, word);
   drawDualReaderSliderRows(screen, line, word, showsStepHints());
 }
 
@@ -1910,6 +1913,8 @@ void EpubReaderDrawerActivity::changeTab(const ReaderDrawerTab tab) {
 #if CROSSINK_SCALABLE_FONTS
   finishTtfRenderingEdit();
 #endif
+  // The Settings tab offers to promote only the book's saved overrides.
+  if (tab == ReaderDrawerTab::Settings) commitSettings();
   state.tab = tab;
   state.pane = ReaderDrawerPane::Root;
   percentKeypadActive = false;
@@ -2030,6 +2035,7 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
     case RowId::IndexingMethod:
       draft.indexingMethod = draft.indexingMethod == 0 ? 1 : 0;
       markSettingChanged(ReaderSettingsChangeMask::Relayout);
+      commitSettings();
       requestUpdate();
       return;
     case RowId::Spacing:
@@ -2113,6 +2119,9 @@ void EpubReaderDrawerActivity::activateRow(const RowId row) {
       return;
     case RowId::ResetBookReaderSettings:
       closeAndReturn(false, EpubReaderMenuAction::RESET_BOOK_READER_SETTINGS);
+      return;
+    case RowId::SetBookReaderSettingsAsDefault:
+      closeAndReturn(false, EpubReaderMenuAction::SET_BOOK_READER_SETTINGS_AS_DEFAULT, true);
       return;
     case RowId::TextAa:
     case RowId::TwoToneTextAa:
@@ -2341,11 +2350,10 @@ void EpubReaderDrawerActivity::showEnumOptions(const RowId row) {
         raw.push_back(0);
       }
       if (hasDictionaryFontOverride && dictionaryFontFamilyName[0] != '\0') {
-        for (size_t i = 1; i < labels.size(); ++i) {
-          if (labels[i] == dictionaryFontFamilyName) {
-            currentRaw = raw[i];
-            break;
-          }
+        const auto match = std::find_if(labels.begin() + 1, labels.end(),
+                                        [this](const auto& label) { return label == dictionaryFontFamilyName; });
+        if (match != labels.end()) {
+          currentRaw = raw[static_cast<size_t>(std::distance(labels.begin(), match))];
         }
       }
       break;
@@ -2525,6 +2533,7 @@ void EpubReaderDrawerActivity::selectEnumOption(const int index) {
   state.pane = enumOptionReturnPane;
   state.paneTopIndex = 0;
   state.selectedIndex = 0;
+  if (state.tab == ReaderDrawerTab::Settings && state.pane == ReaderDrawerPane::Root) commitSettings();
   requestUpdate();
 }
 
@@ -2989,7 +2998,7 @@ bool EpubReaderDrawerActivity::renderPreview(int& previewFontId,
       return false;
     LOG_ERR("ERDM", "Button preview exhausted EPUB layout reserve: free=%u maxAlloc=%u", heap.freeHeap,
             heap.maxAllocHeap);
-    restoreReaderDraftFont(draft, lastGoodPreviewSettings);
+    restoreUnpreviewedSdFamily(draft, lastGoodPreviewSettings);
     state.pendingFontIndex = -1;
     previewUnavailable = true;
     previewFontId = -1;
@@ -3035,7 +3044,7 @@ bool EpubReaderDrawerActivity::renderPreview(int& previewFontId,
                           previewFontId);  // Scan the page text before loading the selected font's glyphs.
     if (!prewarmScope->endScanAndPrewarm() && ownedPreviewModel) {
       LOG_ERR("ERDM", "Could not prewarm selected font for button preview");
-      restoreReaderDraftFont(draft, lastGoodPreviewSettings);
+      restoreUnpreviewedSdFamily(draft, lastGoodPreviewSettings);
       state.pendingFontIndex = -1;
       previewUnavailable = true;
       previewFontId = -1;
@@ -3046,7 +3055,7 @@ bool EpubReaderDrawerActivity::renderPreview(int& previewFontId,
   }
   renderPreviewContents(previewSettings, previewFontId);
   if (releasePreviewIfBelowReserve()) return false;
-  lastGoodPreviewSettings = draft;
+  lastGoodPreviewSettings = previewSettings;
   previewUnavailable = false;
   return true;
 }
@@ -3091,9 +3100,8 @@ void EpubReaderDrawerActivity::loop() {
     scrollBy(swipe == MappedInputManager::SwipeDir::Up ? visibleRows : -visibleRows);
     return;
   }
-  fui::InputSnapshot snap{};
   if (uiReady) {
-    snap = touchSnapshotFrom(mappedInput);
+    auto snap = touchSnapshotFrom(mappedInput);
     // List rows (and the Percent/StablePage keypad, which is buttons only, not a
     // slider) activate on release. Do not route their touch-down edge, otherwise a
     // swipe briefly paints the row where the finger landed as pressed even though it
@@ -3524,6 +3532,8 @@ const char* EpubReaderDrawerActivity::rowLabel(const RowId row) const {
       return tr(STR_RESET_READING_PACE);
     case RowId::ResetBookReaderSettings:
       return tr(STR_RESET_BOOK_READER_SETTINGS);
+    case RowId::SetBookReaderSettingsAsDefault:
+      return tr(STR_SET_BOOK_READER_SETTINGS_AS_DEFAULT);
     case RowId::DeleteCache:
       return tr(STR_DELETE_CACHE);
     case RowId::DeleteStats:
@@ -3667,8 +3677,14 @@ const char* EpubReaderDrawerActivity::rowValue(const RowId row, char* buffer, co
       return I18N.get(WORD_HOLD_LABELS[bookWordHoldAction]);
     case RowId::BookDictionary:
       if (bookDictionaryPath.empty()) return tr(STR_DICT_USE_GLOBAL);
-      for (size_t i = 1; i < dictionaryPaths.size(); ++i) {
-        if (dictionaryPaths[i] == bookDictionaryPath) return dictionaryLabels[i].c_str();
+      {
+        const auto firstDictionary = dictionaryPaths.begin() + (dictionaryPaths.empty() ? 0 : 1);
+        const auto match = std::find_if(firstDictionary, dictionaryPaths.end(),
+                                        [this](const auto& path) { return path == bookDictionaryPath; });
+        if (match != dictionaryPaths.end()) {
+          const auto index = static_cast<size_t>(std::distance(dictionaryPaths.begin(), match));
+          return dictionaryLabels[index].c_str();
+        }
       }
       return tr(STR_UNAVAILABLE);
     case RowId::DictionaryFontFamily:
@@ -3720,6 +3736,7 @@ bool EpubReaderDrawerActivity::rowShowsNavigationCaret(const RowId row) const {
     case RowId::SaveClipping:
     case RowId::ResetReadingPace:
     case RowId::ResetBookReaderSettings:
+    case RowId::SetBookReaderSettingsAsDefault:
     case RowId::DeleteBookmarks:
     case RowId::DeleteCache:
     case RowId::DeleteStats:

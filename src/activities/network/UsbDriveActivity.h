@@ -1,6 +1,10 @@
 #pragma once
 
 #include "activities/Activity.h"
+
+#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+#include "UsbDriveUnplugDetector.h"
+#endif
 #include "activities/ScreenTransitionRefresh.h"
 
 class UsbDriveActivity final : public Activity {
@@ -43,5 +47,8 @@ class UsbDriveActivity final : public Activity {
   unsigned long forcedDisconnectRequestedAt = 0;
   bool sawExternalPower = false;
   unsigned long onBatterySince = 0;
+#if FREEINK_DEVICE_PICCO && !defined(SIMULATOR)
+  UsbDriveUnplugDetector unplugDetector;
+#endif
   ScreenTransitionRefresh screenTransitionRefresh;
 };

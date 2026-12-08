@@ -57,6 +57,20 @@ TEST(ReaderDrawerModel, FailedPreviewRestoresFontWithoutDiscardingOtherEdits) {
   EXPECT_EQ(draft.screenMarginHorizontal, 45);
 }
 
+TEST(ReaderDrawerModel, UnavailableSampleKeepsSizeInSameSdFamily) {
+  ReaderSettingsDraft previous;
+  std::strcpy(previous.sdFontFamilyName.data(), "LexendDeca-CG");
+  previous.readerFontPointSize = 14;
+  auto draft = previous;
+  draft.readerFontPointSize = 15;
+  restoreUnpreviewedSdFamily(draft, previous);
+  EXPECT_EQ(draft.readerFontPointSize, 15);
+  std::strcpy(draft.sdFontFamilyName.data(), "Another family");
+  restoreUnpreviewedSdFamily(draft, previous);
+  EXPECT_STREQ(draft.sdFontFamilyName.data(), "LexendDeca-CG");
+  EXPECT_EQ(draft.readerFontPointSize, 14);
+}
+
 TEST(ReaderDrawerModel, TapSlidersSnapArbitraryValuesToTheNearestFive) {
   EXPECT_EQ(snapSliderTapValue(82, 70, 200, 5), 80);   // Line Spacing
   EXPECT_EQ(snapSliderTapValue(83, 70, 200, 5), 85);   // Line Spacing
@@ -187,6 +201,23 @@ TEST(ReaderDrawerModel, StatsRowsFollowGlobalAndBookTrackingChoices) {
   for (uint8_t i = 0; i < globalOffSettings.count; ++i) {
     EXPECT_NE(globalOffSettings.items[i], ReaderDrawerCatalogItem::TrackBookStats);
     EXPECT_NE(globalOffSettings.items[i], ReaderDrawerCatalogItem::DeleteStats);
+  }
+}
+
+TEST(ReaderDrawerModel, PromotionAppearsAfterResetOnlyWhenTheBookHasOverrides) {
+  for (const bool buttonDevice : {false, true}) {
+    ReaderDrawerAvailability available{};
+    available.buttonDevice = buttonDevice;
+    available.showReadingPaceReset = true;
+    const auto inherited = makeReaderDrawerCatalog(available)[static_cast<size_t>(ReaderDrawerTab::Settings)];
+    ASSERT_GT(inherited.count, 0);
+    EXPECT_EQ(inherited.items[inherited.count - 1], ReaderDrawerCatalogItem::ResetBookReaderSettings);
+
+    available.hasBookReaderOverrides = true;
+    const auto customized = makeReaderDrawerCatalog(available)[static_cast<size_t>(ReaderDrawerTab::Settings)];
+    ASSERT_EQ(customized.count, inherited.count + 1);
+    EXPECT_EQ(customized.items[customized.count - 2], ReaderDrawerCatalogItem::ResetBookReaderSettings);
+    EXPECT_EQ(customized.items[customized.count - 1], ReaderDrawerCatalogItem::SetBookReaderSettingsAsDefault);
   }
 }
 

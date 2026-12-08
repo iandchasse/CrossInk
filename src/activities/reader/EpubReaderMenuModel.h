@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 enum class EpubReaderMenuAction : uint8_t {
   SELECT_CHAPTER,
@@ -35,6 +36,7 @@ enum class EpubReaderMenuAction : uint8_t {
   SET_BOOK_DICTIONARY,
   STATUS_BAR_SETTINGS,
   RESET_BOOK_READER_SETTINGS,
+  SET_BOOK_READER_SETTINGS_AS_DEFAULT,
   TOGGLE_DARK_MODE,
 };
 
@@ -158,6 +160,7 @@ enum class ReaderDrawerCatalogItem : uint8_t {
   NearbyPositionSync,
   SendNearbyBook,
   BookWordHoldAction,
+  SetBookReaderSettingsAsDefault,
   LightControls,
   NightMode,
 };
@@ -172,6 +175,7 @@ struct ReaderDrawerAvailability {
   bool buttonDevice = false;
   bool globalStatsEnabled = true;
   bool bookStatsEnabled = true;
+  bool hasBookReaderOverrides = false;
   // The front-light panel opens from the keys (frontlightPanelFromKeys()). Last, so a
   // positional initialiser written before it still means what it did.
   bool lightControls = false;
@@ -266,6 +270,7 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
   settings.add(ReaderDrawerCatalogItem::DeleteCache);
   if (available.globalStatsEnabled && available.bookStatsEnabled) settings.add(ReaderDrawerCatalogItem::DeleteStats);
   settings.add(ReaderDrawerCatalogItem::ResetBookReaderSettings);
+  if (available.hasBookReaderOverrides) settings.add(ReaderDrawerCatalogItem::SetBookReaderSettingsAsDefault);
   return catalog;
 }
 
@@ -409,6 +414,13 @@ inline void restoreReaderDraftFont(ReaderSettingsDraft& draft, const ReaderSetti
   draft.fontFamily = lastGood.fontFamily;
   draft.readerFontPointSize = lastGood.readerFontPointSize;
   draft.sdFontFamilyName = lastGood.sdFontFamilyName;
+}
+
+// A size picked from the installed family can be applied when the book resumes,
+// even if the drawer lacked enough memory to draw its optional sample.
+inline void restoreUnpreviewedSdFamily(ReaderSettingsDraft& draft, const ReaderSettingsDraft& lastGood) {
+  if (draft.sdFontFamilyName[0] && std::strcmp(draft.sdFontFamilyName.data(), lastGood.sdFontFamilyName.data()) != 0)
+    restoreReaderDraftFont(draft, lastGood);
 }
 
 enum class ReaderSettingsChangeMask : uint8_t {
