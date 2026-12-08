@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Silkscreen: the normal 4.26-inch UC8279 path now uses the tested manufacturer initialization, aligned external B/W waveforms and X3 grayscale/AA on bare and bonded panels. SSD1677 and 3.68-inch driver selection are unchanged.
+
 ### Changed
 
 - Silkscreen frontlight retains 100 brightness percentages interpolated over original 1..50% and migrates both earlier formats downward by output. Restore after sleep or maintenance restart waits 250 ms after the first screen update and checks startup readings; other resets leave the light off while keeping the saved wake preference.
@@ -49,6 +51,8 @@
 - Silkscreen: the Silkscreen builds take upstream's OpenType CFF font support (`-DFREEINK_FONT_ENABLE_CFF=1`, set in every ESP32-S3 env upstream), so they read `.otf` fonts with CFF outlines as well as the TrueType-outline ones.
 
 ### Fixed
+
+- Silkscreen 4.26-inch: use a HALF refresh for the first Home paint after waking without a restored Quick Resume display baseline. The existing optional Sunlight Fading Fix blank cleanup also applies to this panel. The 3.68-inch panel and valid Quick Resume frames keep their existing refresh path. Device confirmation of the reported sleep-image overlay is pending.
 
 - Silkscreen: battery percentage initializes despite normal sampling delays; frontlight and charging calibration also tolerate those delays.
 - Silkscreen: recover RV-8263 timekeeping when syncing a clock left in STOP or external-test mode. A time set now restarts normal 24-hour operation and verifies the running/oscillator flags; boot and wake retain the stored time. Sync once after updating, then check time advancement while reading and after sleep.

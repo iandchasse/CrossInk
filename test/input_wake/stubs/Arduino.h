@@ -6,6 +6,7 @@
 #include <cstring>
 #include <initializer_list>
 #define IRAM_ATTR
+using adc_attenuation_t = int;
 constexpr int HIGH = 1, LOW = 0, INPUT = 1, OUTPUT = 3, INPUT_PULLUP = 5, INPUT_PULLDOWN = 6, FALLING = 2, ADC_11db = 3;
 inline unsigned long fakeNow = 1000;
 inline int gpioLevels[49] = {};

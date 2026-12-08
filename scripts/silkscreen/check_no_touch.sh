@@ -16,7 +16,7 @@
 #     the X3's UC8279d, fixed in its profile, and nothing identifies it. An inlined probe has no symbol of
 #     its own, so the size of its two entry points, applyXteinkDisplayController() and
 #     detectXteinkDisplayController(), is capped as well;
-#   - the UC8279d X3 driver (Uc8279Driver) is not linked, so a pass would prove nothing;
+#   - the UC8279d X3 driver or its B/W banks are not linked, so a pass would prove nothing;
 #   - the image's board tag is not the variant's (silkscreen-368, which its battery-log image keeps).
 # The app's own touch code is audited by scripts/check_app_touch_gate.py, which runs after every link of an env
 # with CROSSINK_APP_CAP_TOUCH=0 (this script does not repeat it).
@@ -31,7 +31,7 @@
 #   - A pattern that matches nothing passes. If the SDK renames a driver function, this audit goes quiet on the
 #     image that links it. build_matrix.sh therefore runs this script on the 4.26" board's silkscreen image
 #     (ELF= and BIN=) after the 3.68" ones, and that run must fail on the touch names, on the other panels'
-#     names, on the probe's size and on the missing UC8279d driver: the control.
+#     names, on the probe's size and on the missing X3 B/W waveforms: the control.
 #   - There is no cap on the touch stub. CrossPoint's copy caps InputManager::resetAndHibernateTouch() at 32
 #     bytes, but the function is absent from its 3.68" images too: HalGPIO::resetTouchForSleep() returns before
 #     the call when FREEINK_CAP_TOUCH=0 (HalGPIO.cpp:257 here), so --gc-sections drops it. That cap passes on an
@@ -158,6 +158,17 @@ if [ "${count:-0}" -lt 10 ]; then
 fi
 
 # One tag, the variant's own: OTA and the SD update refuse the 4.26" board's image by it.
+# The 800x480 image now shares the driver class, but not the X3 B/W waveforms.
+for bank in kUc8279X3_BwGc kUc8279X3_BwDu; do
+  if ! grep -q -F "$bank" <<<"$names"; then
+    fail "Missing X3 B/W waveform ${bank} in ${env}"
+  fi
+done
+if hits=$(grep -E 'kUc8279Silkscreen450Bw(Gc|Du)' <<<"$names"); then
+  fail "800x480 manufacturer B/W waveforms are linked into ${env}:"
+  echo "$hits"
+fi
+
 expected_tag="silkscreen-368"
 tags=$(LC_ALL=C grep -a -o -E 'CROSSPOINT-BOARD-V1:[!-:<-~]{1,23};' "$bin" || true)
 count=$(printf '%s' "$tags" | grep -c . || true)

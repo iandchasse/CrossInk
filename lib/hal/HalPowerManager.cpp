@@ -766,6 +766,14 @@ bool HalPowerManager::updateBatteryDisplay() {
 }
 #endif
 bool HalPowerManager::readBatteryPercentage(uint16_t& percent) const {
+#if FREEINK_DEVICE_SILKSCREEN
+  if (BoardConfig::isSilkscreen()) {
+    const uint16_t cached = getBatteryPercentage();
+    if (cached > 100) return false;
+    percent = cached;
+    return true;
+  }
+#endif
 #if FREEINK_DEVICE_PICCO
   const BatterySampleLock lock(modeMutex);
 #endif

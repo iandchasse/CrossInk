@@ -39,6 +39,11 @@ inline int gpio_get_level(gpio_num_t pin) {
 inline int gpio_intr_disable(int) { return ESP_OK; }
 inline void gpio_hold_dis(int) {}
 inline void gpio_hold_en(int) {}
+constexpr int GPIO_MODE_INPUT = 1, GPIO_MODE_OUTPUT = 3;
+inline void gpio_set_level(gpio_num_t pin, int level) { gpioLevels[pin] = level; }
+inline void gpio_set_direction(gpio_num_t, int) {}
+inline void gpio_pullup_dis(gpio_num_t) {}
+inline void gpio_pulldown_dis(gpio_num_t) {}
 inline void edge(int pin) {
   gpioLevels[pin] ^= 1;
   if (wakeHandlers[pin].handler) wakeHandlers[pin].handler(wakeHandlers[pin].arg);

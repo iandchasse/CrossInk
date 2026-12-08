@@ -8,12 +8,12 @@
 // that uses it sits behind FREEINK_CAP_POWER_POLICY, and RenderWatchdog.cpp is empty elsewhere.
 //
 // Silkscreen has no hardware off, and every way to sleep it (the power key, the auto-sleep timer, the awake ceiling,
-// the low-battery cutoff) ends in enterDeepSleep() and ActivityManager::goToSleep(), which takes the render lock and
-// draws the sleep screen on the loop task (SleepActivity::onEnter()). A render task that never returns from
-// Activity::render() keeps that lock: no sleep path can run, the e-paper keeps the last page so the device looks off,
-// and the board draws 30-45 mA until the cell is flat. A sleep entry that hangs on its own, in the sleep screen's
-// bitmap decode or its panel refresh, leaves the same picture. The ESP32's task watchdog does not see either (it
-// watches CPU0's idle task only), and a check inside loop() is no answer: loop() is the task that is stuck, or it
+// the low-battery cutoff) enters sleepWithChargingPreparation(), then ActivityManager::goToSleep(), which takes
+// the render lock and draws the sleep screen on the loop task (SleepActivity::onEnter()). A render task that never
+// returns from Activity::render() keeps that lock: no sleep path can run, the e-paper keeps the last page so the device
+// looks off, and the board draws 30-45 mA until the cell is flat. A sleep entry that hangs on its own, in the sleep
+// screen's bitmap decode or its panel refresh, leaves the same picture. The ESP32's task watchdog does not see either
+// (it watches CPU0's idle task only), and a check inside loop() is no answer: loop() is the task that is stuck, or it
 // waits for the render lock.
 //
 // So two marks are kept, each a Stamp, and a task of its own, independent of the loop task and of the render task,
@@ -21,8 +21,8 @@
 //   - the render task stamps the time just before it calls render() (once it holds the lock) and clears it just
 //     after; a render that is still making progress re-stamps it (progress()). A render() that has run for BOUND_MS
 //     on the cell without progress is hung.
-//   - enterDeepSleep() stamps the time at its top and never clears it, because startDeepSleep() does not return. A
-//     sleep entry that has not slept after SLEEP_ENTRY_BOUND_MS on the cell is hung.
+//   - sleepWithChargingPreparation() stamps the time at its top. A sleep entry that has not slept after
+//     SLEEP_ENTRY_BOUND_MS on the cell is hung.
 // Either restarts the chip, and the boot that follows sleeps at once through the reset loop's driver-free sleep
 // (main.cpp). The restart is the reason this works from any state: it needs no lock, so a task that is stuck holding
 // the SPI, I2C, ADC, storage, log or front-light lock cannot stop it.
@@ -131,8 +131,7 @@ void endRender();
 // From inside a long render(), where it has just made progress (one chunk of a section build, one cover): the render
 // task's mark moves forward. Does nothing from any other task, and nothing when no render is in flight.
 void progress();
-// From the top of enterDeepSleep(), on the loop task: a sleep entry has begun. It is never cleared: startDeepSleep()
-// does not return.
+// Before sleep work on the loop task, including isolated recovery; do not restart the mark on a pending retry.
 void beginSleepEntry();
 // From loop(), once per pass: the loop task is alive.
 void noteLoopPass();

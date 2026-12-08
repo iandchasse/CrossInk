@@ -426,7 +426,8 @@ using BootResume = SleepWakePolicy::Resume;
 // clear heap fragmentation on the way out, but deep sleep is a full chip reset
 // on wake and already clears the heap, so rebooting here would just power the
 // device back up against the user's sleep gesture. Cleared only if a failed
-// storage shutdown cancels sleep before peripheral power is cut.
+// storage shutdown cancels normal sleep before peripheral power is cut. Isolated
+// recovery keeps the request pending so retries cannot extend its watchdog bound.
 static bool deepSleepInProgress = false;
 
 static void clearSilentRestartReaderPageBuild();
@@ -1203,6 +1204,9 @@ static bool preflightSleepFrameBuffer() {
 bool shouldClearX4WakeGhosting() {
 #if FREEINK_DEVICE_X4
   return gpio.deviceIsX4();
+#elif FREEINK_DEVICE_SILKSCREEN
+  // The 4.26-inch panel also needs a clean first paint without a restored baseline.
+  return !deviceHasX3Panel();
 #else
   return false;
 #endif
@@ -1936,7 +1940,6 @@ void setup() {
   }
   const esp_sleep_wakeup_cause_t rawWakeupCause = esp_sleep_get_wakeup_cause();
   const bool usbSleepWake = usbSleepWakeToken.consume(rawResetReason == ESP_RST_SW);
-  if (libraryScanSleepToken.consume(rawResetReason == ESP_RST_DEEPSLEEP)) library::restoreLibraryIndexAfterSleep();
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
@@ -2610,6 +2613,34 @@ void setup() {
   allowSleepAt = millis() + 2000;
 }
 
+// Recovery has not loaded reader stores, so its sleep must not save them.
+static void sleepIsolatedBoot([[maybe_unused]] const bool fromTimeout = false) {
+#if FREEINK_CAP_POWER_POLICY
+  const bool firstAttempt = !deepSleepInProgress;
+  if (firstAttempt) renderwatchdog::beginSleepEntry();
+  deepSleepInProgress = true;
+#else
+  constexpr bool firstAttempt = true;
+#endif
+  RenderLock lock;
+  if (firstAttempt) GUI.drawPopup(renderer, tr(STR_SLEEPING));
+  if (stopStorageForSleep()) {
+#ifndef SIMULATOR
+    gpio.stopButtonCapture();
+#endif
+    LOG_INF("BOOT", "Sleeping from isolated startup screen");
+    Frontlight.setOutputSuspended(true);
+    putTiltSensorToSleepForDeepSleep();
+    display.deepSleep();
+    powerManager.startDeepSleep(gpio);
+  } else {
+    if (firstAttempt) LOG_ERR("BOOT", "Could not stop storage for sleep");
+#if !FREEINK_CAP_POWER_POLICY
+    activityManager.requestUpdate(true);
+#endif
+  }
+}
+
 #if FREEINK_CAP_POWER_POLICY
 // loop() checks the user's sleep timeout (or the Quick Lock's) later this pass:
 // one is set, no screen holds auto-sleep off, and no key is held (loop() returns
@@ -2630,7 +2661,7 @@ static bool userTimeoutGoverns(const unsigned long sleepTimeoutMs) {
 // auto-sleep off resets on every pass. Each applies on battery only. The USB
 // Drive loop cannot sleep with the card handed to the host; UsbDriveActivity
 // ends that session on the same limits, and the restart sleeps here.
-static void sleepOnBatteryAwakeLimits() {
+static void sleepOnBatteryAwakeLimits(void (*sleep)(bool) = enterDeepSleep) {
   // PowerConfig::lowBatteryCutoffMv, at most one reading a second. The divider
   // reads low under the radio's load, so with Wi-Fi on the reading is allowed
   // PowerConfig::cutoffRadioAllowanceMv below the cutoff. BatteryMonitor needs
@@ -2641,7 +2672,7 @@ static void sleepOnBatteryAwakeLimits() {
 #if SILKSCREEN_BATLOG
     freeink::batterylog::tagPath(freeink::batterylog::Path::Cutoff);
 #endif
-    enterDeepSleep();
+    sleep(false);
     return;
   }
 
@@ -2657,7 +2688,7 @@ static void sleepOnBatteryAwakeLimits() {
 #if SILKSCREEN_BATLOG
     freeink::batterylog::tagPath(freeink::batterylog::Path::Ceiling);
 #endif
-    enterDeepSleep(true);
+    sleep(true);
     return;
   }
 
@@ -2669,7 +2700,7 @@ static void sleepOnBatteryAwakeLimits() {
 #if SILKSCREEN_BATLOG
     freeink::batterylog::tagPath(freeink::batterylog::Path::InputCap);
 #endif
-    enterDeepSleep(true);
+    sleep(true);
     return;
   }
 
@@ -2682,7 +2713,7 @@ static void sleepOnBatteryAwakeLimits() {
 #if SILKSCREEN_BATLOG
     freeink::batterylog::tagPath(freeink::batterylog::Path::Unattended);
 #endif
-    enterDeepSleep(true);
+    sleep(true);
     return;
   }
 
@@ -2694,7 +2725,7 @@ static void sleepOnBatteryAwakeLimits() {
 #if SILKSCREEN_BATLOG
     freeink::batterylog::tagPath(freeink::batterylog::Path::SdError);
 #endif
-    enterDeepSleep(true);
+    sleep(true);
   }
 }
 
@@ -2766,7 +2797,23 @@ static bool buttonOrTouchActivity() {
 // Sleep must not publish default reader settings or state on these paths.
 static void loopIsolatedBoot() {
   static unsigned long lastInteraction = millis();
-  mappedInputManager.update();
+#if FREEINK_CAP_POWER_POLICY
+  if (deepSleepInProgress) {
+    sleepIsolatedBoot();
+    delay(10);
+    return;
+  }
+  if (buttonOrTouchActivity()) noteBatteryInput();
+  sleepOnBatteryAwakeLimits(sleepIsolatedBoot);
+  if (deepSleepInProgress) {
+    delay(10);
+    return;
+  }
+  if (wakePowerReleasePending && !gpio.isPressed(HalGPIO::BTN_POWER)) {
+    wakePowerReleasePending = false;
+    return;
+  }
+#endif
   const bool busy = activityManager.preventAutoSleep();
   if (buttonOrTouchActivity() || busy) lastInteraction = millis();
   const auto timeout = SETTINGS.getSleepTimeoutMs();
@@ -2778,21 +2825,7 @@ static void loopIsolatedBoot() {
   }
   if (powerAction == CrossPointSettings::SLEEP || powerAction == CrossPointSettings::SLEEP_ONLY ||
       (timeout && millis() - lastInteraction >= timeout)) {
-    RenderLock lock;
-    GUI.drawPopup(renderer, tr(STR_SLEEPING));
-    if (stopStorageForSleep()) {
-#ifndef SIMULATOR
-      gpio.stopButtonCapture();
-#endif
-      LOG_INF("BOOT", "Sleeping from isolated startup screen");
-      Frontlight.setOutputSuspended(true);
-      putTiltSensorToSleepForDeepSleep();
-      display.deepSleep();
-      powerManager.startDeepSleep(gpio);
-    } else {
-      LOG_ERR("BOOT", "Could not stop storage for sleep");
-      activityManager.requestUpdate(true);
-    }
+    sleepIsolatedBoot();
     lastInteraction = millis();
     return;
   }
@@ -2803,10 +2836,6 @@ static void loopIsolatedBoot() {
 }
 
 void loop() {
-  if (isolatedBoot) {
-    loopIsolatedBoot();
-    return;
-  }
   static unsigned long maxLoopDuration = 0;
   const unsigned long loopStartTime = millis();
   static unsigned long lastMemPrint = 0;
@@ -2816,7 +2845,7 @@ void loop() {
   // during each short SDK step without blocking input behind a busy renderer.
   static bool checkBatteryCapacity = true;
   static bool batteryCalibrationStarted = false;
-  if (checkBatteryCapacity) {
+  if (!isolatedBoot && checkBatteryCapacity) {
     RenderLock lock(RenderLock::Mode::Try);
     if (lock.ownsLock()) {
       checkBatteryCapacity = powerManager.updateBatteryCalibration();
@@ -2841,6 +2870,10 @@ void loop() {
   // mappedInputManager.update() polls above is fresh, when it asks about USB.
   renderwatchdog::noteLoopPass();
 #endif
+  if (isolatedBoot) {
+    loopIsolatedBoot();
+    return;
+  }
 #if SILKSCREEN_BATLOG
   tickBatteryLog();  // before the exclusive-storage branch, so USB Drive time counts
 #endif

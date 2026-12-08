@@ -4,6 +4,7 @@ add_executable(PluginEventBudgetTest
   ${REPO_ROOT}/src/util/PluginEvents.cpp
   ${REPO_ROOT}/src/util/PluginHttp.cpp
 )
+target_compile_definitions(PluginEventBudgetTest PRIVATE FREEINK_CAP_POWER_POLICY=1)
 target_include_directories(PluginEventBudgetTest PRIVATE
   stubs ${REPO_ROOT}/src ${REPO_ROOT}/lib/FsHelpers ${REPO_ROOT}/lib/Memory
 )

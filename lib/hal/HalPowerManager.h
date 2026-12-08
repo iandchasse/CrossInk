@@ -278,6 +278,7 @@ class HalPowerManager {
   // the ladder. Reads no ADC.
   static BoardConfig::ChargeState chargeState() { return BatteryMonitor::chargeStatus(); }
   // A failed reading is distinct from a true 0%; does not change the UI estimate.
+  // Silkscreen uses the trusted cached estimate without taking another ADC sample.
   bool readBatteryPercentage(uint16_t& percent) const;
 
 #if CROSSINK_BATTERY_DIAG_LOG

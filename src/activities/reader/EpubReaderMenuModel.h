@@ -235,7 +235,7 @@ constexpr ReaderDrawerCatalog makeReaderDrawerCatalog(const ReaderDrawerAvailabi
     more.add(ReaderDrawerCatalogItem::ReadingStats);
   if (available.hasFootnotes) more.add(ReaderDrawerCatalogItem::Footnotes);
   // Last, so the rows above keep their places. With every row above present the tab holds 9 of
-  // the catalog's 13 slots (add() has no bounds check; the Settings tab holds 12 and is not for this).
+  // the catalog's 13 slots (add() has no bounds check; the Settings tab can fill all 13).
   if (available.nightMode) more.add(ReaderDrawerCatalogItem::NightMode);
 
   auto& location = catalog[static_cast<size_t>(ReaderDrawerTab::Location)];

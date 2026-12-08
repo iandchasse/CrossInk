@@ -268,10 +268,10 @@ TEST(ReaderDrawerModel, LightControlsFollowsControlsOnlyWhereThePanelOpensFromTh
   }
 
   // The Settings tab with every conditional row still fits the catalog's rows.
-  const ReaderDrawerAvailability full{true, true, true, true, true, true, true, true, true, true};
+  const ReaderDrawerAvailability full{true, true, true, true, true, true, true, true, true, true, true};
   const ReaderDrawerCatalog fullCatalog = makeReaderDrawerCatalog(full);
   const auto& fullSettings = fullCatalog[static_cast<size_t>(ReaderDrawerTab::Settings)];
-  EXPECT_EQ(fullSettings.count, 12);
+  EXPECT_EQ(fullSettings.count, 13);
   EXPECT_LE(fullSettings.count, fullSettings.items.size());
 }
 
@@ -293,7 +293,7 @@ TEST(ReaderDrawerModel, NightModeIsTheLastMoreRowOnlyWhereTheBoardAsksForIt) {
   for (uint8_t i = 0; i < withoutMore.count; ++i) {
     EXPECT_EQ(more.items[i], withoutMore.items[i]);  // The rows before it keep their places.
   }
-  // It is the More tab's row: the Settings tab (12 of 13 slots) and the others do not gain one.
+  // It is the More tab's row: the Settings tab and the others do not gain one.
   for (size_t tab = 0; tab < READER_DRAWER_TAB_COUNT; ++tab) {
     if (tab == static_cast<size_t>(ReaderDrawerTab::More)) continue;
     EXPECT_EQ(catalog[tab].count, without[tab].count);
@@ -301,11 +301,11 @@ TEST(ReaderDrawerModel, NightModeIsTheLastMoreRowOnlyWhereTheBoardAsksForIt) {
 
   // The menu action is appended after the existing ones.
   EXPECT_EQ(static_cast<uint8_t>(EpubReaderMenuAction::TOGGLE_DARK_MODE),
-            static_cast<uint8_t>(EpubReaderMenuAction::RESET_BOOK_READER_SETTINGS) + 1);
+            static_cast<uint8_t>(EpubReaderMenuAction::SET_BOOK_READER_SETTINGS_AS_DEFAULT) + 1);
 }
 
 TEST(ReaderDrawerModel, EveryTabFitsTheCatalogWithEveryConditionalRowOn) {
-  ReaderDrawerAvailability full{true, true, true, true, true, true, true, true, true, true};
+  ReaderDrawerAvailability full{true, true, true, true, true, true, true, true, true, true, true};
   full.nightMode = true;
   const ReaderDrawerCatalog catalog = makeReaderDrawerCatalog(full);
   for (size_t tab = 0; tab < READER_DRAWER_TAB_COUNT; ++tab) {
@@ -314,7 +314,7 @@ TEST(ReaderDrawerModel, EveryTabFitsTheCatalogWithEveryConditionalRowOn) {
   // Lookup, Lookup History, Select Chapter, Go to %, Go to Stable Page, Auto Page Turn,
   // Reading Stats, Footnotes, Night mode.
   EXPECT_EQ(catalog[static_cast<size_t>(ReaderDrawerTab::More)].count, 9);
-  EXPECT_EQ(catalog[static_cast<size_t>(ReaderDrawerTab::Settings)].count, 12);
+  EXPECT_EQ(catalog[static_cast<size_t>(ReaderDrawerTab::Settings)].count, 13);
 }
 
 TEST(ReaderDrawerModel, ChangeMaskSeparatesPreviewRelayoutAndOrientation) {

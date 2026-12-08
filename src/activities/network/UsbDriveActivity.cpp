@@ -89,8 +89,7 @@ void UsbDriveActivity::loop() {
   }
 #endif
 
-// The simulator HAL does not expose TinyUSB's host-suspend signal.
-#if !defined(SIMULATOR)
+#if !defined(SIMULATOR) && FREEINK_CAP_POWER_POLICY
   // In every state: with the cable gone (or on the battery limits that loop()
   // sleeps on) nothing can use the session, and this loop cannot sleep while
   // the host holds the card. The restart lands where those limits sleep.

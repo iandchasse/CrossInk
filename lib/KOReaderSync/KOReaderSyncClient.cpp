@@ -190,6 +190,9 @@ KOReaderSyncClient::Error readProgressResponse(const std::string& url, JsonDocum
                                                KOReaderSyncClient::ShouldAbort shouldAbort = nullptr,
                                                void* context = nullptr) {
   using Client = KOReaderSyncClient;
+#ifndef SIMULATOR
+  if (powerManager.lowBatteryCutoffTripped()) return Client::NETWORK_ERROR;
+#endif
   if (shouldAbort && shouldAbort(context)) return Client::NETWORK_ERROR;
   if (filter.overflowed() || insufficientHeap()) return Client::LOW_MEMORY;
   if (!Storage.exists("/.crosspoint") && !Storage.mkdir("/.crosspoint")) {
@@ -614,6 +617,9 @@ void fillProgressJson(JsonObject item, const KOReaderProgress& progress) {
 // PUT `body` as JSON with the account headers; returns the HTTP code (<= 0 on transport errors).
 int putJson(const std::string& url, const std::string& body, KOReaderSyncClient::ShouldAbort shouldAbort = nullptr,
             void* context = nullptr) {
+#ifndef SIMULATOR
+  if (powerManager.lowBatteryCutoffTripped()) return -1;
+#endif
   if (shouldAbort && shouldAbort(context)) return -1;
 #ifdef SIMULATOR
   HTTPClient http;

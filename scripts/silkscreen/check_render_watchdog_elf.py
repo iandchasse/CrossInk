@@ -99,8 +99,8 @@ def tool(name: str, env: str) -> str:
     sys.exit(f"check_render_watchdog_elf: no {prefix}{name} in {directory} (set ${env} to the binutils')")
 
 
-def run(cmd: list[str]) -> str:
-    done = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+def run(cmd: list[str], input_text: str | None = None) -> str:
+    done = subprocess.run(cmd, input=input_text, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
     if done.returncode != 0:
         sys.exit(f"check_render_watchdog_elf: {' '.join(cmd[:2])} failed: {done.stderr.strip()[:200]}")
     return done.stdout
@@ -142,6 +142,20 @@ def symbols(elf: Path):
                 found.append((int(parts[0], 16), int(parts[1], 16), parts[3]))
             except ValueError:
                 pass
+    # Xtensa GCC can emit $constprop$0 instead of .constprop.0; nm -C leaves that name mangled.
+    clones = []
+    for index, (_, _, name) in enumerate(found):
+        suffix = re.search(r"(?:\$(?:constprop|isra|part)\$\d+)+$", name)
+        if name.startswith("_Z") and suffix:
+            clones.append((index, name[:suffix.start()], suffix.group()))
+    if clones:
+        decoded = run([tool("c++filt", "CXXFILT")], "\n".join(base for _, base, _ in clones) + "\n").splitlines()
+        if len(decoded) != len(clones):
+            sys.exit("check_render_watchdog_elf: c++filt returned an incomplete symbol list")
+        for (index, base, suffix), name in zip(clones, decoded):
+            if name != base:
+                address, size, _ = found[index]
+                found[index] = (address, size, f"{name} [clone {suffix}]")
     found.sort()
     return found
 

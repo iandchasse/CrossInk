@@ -1,3 +1,4 @@
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <SecureHttpClient.h>
 #include <WiFi.h>
@@ -68,6 +69,7 @@ class PluginSleepBudget : public testing::Test {
     Storage.files.clear();
     PluginLocations::entries.clear();
     freeink::fakeNow = 0;
+    powerManager = {};
     SecureHttpClient::sends = 0;
     SecureHttpClient::sent.clear();
     SecureHttpClient::timeouts.clear();
@@ -79,6 +81,27 @@ class PluginSleepBudget : public testing::Test {
     WIFI_STORE = {};
   }
 };
+
+TEST_F(PluginSleepBudget, PowerLimitStopsBeforeRequest) {
+  add("a", manifest, oneSleep);
+  powerManager.stop = true;
+  pluginevents::refreshSubscriptions();
+  EXPECT_FALSE(pluginevents::deliverSleepEvents());
+  EXPECT_EQ(SecureHttpClient::sends, 0u);
+  EXPECT_EQ(Storage.files[queuePath("a")], oneSleep);
+}
+
+TEST_F(PluginSleepBudget, PowerLimitDuringDownloadKeepsPreviousFileAndQueue) {
+  add("a", download, oneSleep);
+  Storage.files["/frame.dat"] = "previous bytes";
+  powerManager.stopAtMs = 1000;
+  SecureHttpClient::replies = {{200, "replacement", 1000}};
+  pluginevents::refreshSubscriptions();
+  pluginevents::deliverSleepEvents();
+  EXPECT_EQ(SecureHttpClient::sends, 1u);
+  EXPECT_EQ(Storage.files["/frame.dat"], "previous bytes");
+  EXPECT_EQ(Storage.files[queuePath("a")], oneSleep);
+}
 
 TEST_F(PluginSleepBudget, NewestSleepRunsFirstAndSharesFourSlotsWithConnect) {
   add("a", manifest, oneSleep + oneConnect + twoSleep + twoConnect + oneConnect + twoConnect + nonConnect);

@@ -49,6 +49,7 @@ struct StorageSpy {
 struct Manager { unsigned homes = 0; void goHome() { ++homes; } } activityManager;
 unsigned restarts = 0;
 void restartToHomeAfterStorageHandoff() { ++restarts; }
+struct PowerSpy { void noteClientTraffic() {} } powerManager;
 struct UsbDriveActivity {
   using State = ::State;
   State state = State::Connected;
@@ -59,6 +60,9 @@ struct UsbDriveActivity {
   Input mappedInput;
   int renderer = 0;
   void requestUpdate() {}
+  bool cablePulled = false, batteryLimit = false;
+  bool cablePulledOnBattery() { return cablePulled; }
+  bool batteryLimitReached() { return batteryLimit; }
   void loop();
   void restartToHome();
 };
@@ -95,12 +99,26 @@ int main() {
   Storage.mounted = true;
   failedStart.restartToHome();
   assert(activityManager.homes == 1 && restarts == 1 && Storage.finishes == 3);
+#if FREEINK_CAP_POWER_POLICY
+  Storage.state = State::Connected;
+  Storage.mounted = false;
+  UsbDriveActivity unplugged;
+  unplugged.cablePulled = true;
+  unplugged.loop();
+  assert(restarts == 2 && Storage.finishes == 4);
+  UsbDriveActivity lowBattery;
+  lowBattery.batteryLimit = true;
+  lowBattery.loop();
+  assert(restarts == 3 && Storage.finishes == 5);
+#endif
 }
 '''
 with tempfile.TemporaryDirectory(prefix='crossink-usb-storage-') as directory:
     path = Path(directory)
     (path / 'test.cpp').write_text('#include <initializer_list>\n' + harness + production + checks)
-    subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
-                    str(path / 'test.cpp'), '-o', str(path / 'test')], check=True)
-    subprocess.run([str(path / 'test')], check=True)
-print('PASS: sleeping host retains ownership, failed card flush prevents reset, retry and startup failure routing')
+    for policy in (0, 1):
+        subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                        f'-DFREEINK_CAP_POWER_POLICY={policy}',
+                        str(path / 'test.cpp'), '-o', str(path / 'test')], check=True)
+        subprocess.run([str(path / 'test')], check=True)
+print('PASS: sleeping host ownership, flush retry, startup routing and Silkscreen power limits')

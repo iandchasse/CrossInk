@@ -1,5 +1,35 @@
 # Silkscreen modularity
 
+## Current 800x480 UC8279 path (2026-12-08)
+
+The normal 4.26-inch images now cover the bare and bonded SE0450 UC8279 panels
+with the same driver recipe. The existing probe and deep-sleep verdict cache
+still choose SSD1677 or UC8279. For UC8279, the SDK uses manufacturer V0.1
+initialization and external GC/DU banks, a zero-origin 800x480 window,
+bottom-first uploads, 10 MHz SPI, and the existing X3 conditioning/AA/XTH4 gray
+banks. The owner tested the separate CrossPoint AA experiment successfully on
+the two panel variants and asked to make it the default. The previous
+monochrome and AA experiment bundles remain available as frozen fallbacks.
+
+This selects the UC8279 driver's X3 frame-lifetime rules inside the display
+facade; it does not change the board, resolution, touch mapping, or the app's
+physical X3-panel classification. SSD1677 keeps its driver, 20 MHz clock and
+standard-half-refresh setting. The 3.68-inch build keeps its original X3 B/W
+banks, geometry and fixed-controller policy; other boards keep their existing
+drivers. No panel data is copied into OTP/MTP. Driver-free UC8279 sleep waits
+60 ms after reset, matching this driver; SSD1677 retains 10 ms.
+
+Host tests cover both controller choices, exact initialization and waveform
+bytes, aligned full/strip uploads, async buffer ownership, gray transitions,
+sleep and latched BUSY failures. The 3.68-inch ELF audit also requires its X3
+B/W banks and rejects the 800x480 manufacturer banks, since the driver class
+is now shared. Check the normal images on both firmwares after flashing:
+startup/controller log, text AA and covers, full/half/fast transitions, all four
+orientations and repeated sleep/wake. Touch and frontlight remain independent
+board features. Final-image performance, temperature behavior and sleep current
+still need device measurements.
+
+
 > **Copied from CrossPoint.** This is `docs/silkscreen/MODULARITY.md` from crosspoint-reader commit `0d8ada1f` (branch `silkscreen`, 2026-10-12; last changed there in `0d8ada1f`), unchanged apart from this note.
 >
 > - **Applies to CrossInk:** the tiers, the module table and the SDK mechanisms. The probes, the front-light detection and their RTC caches live in the shared freeink-sdk `silkscreen` branch, so CrossInk gets them unchanged.

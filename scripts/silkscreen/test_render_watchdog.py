@@ -218,6 +218,22 @@ def check_hooks(activity_manager: str, main: str) -> list[str]:
              "noteLoopPass() must come before the exclusive-storage branch, which returns early")
         if beat:
             need(gated(loop, sig[beat[0]][0]), f"noteLoopPass() must sit behind #if {GATE}")
+        isolated = [k for k, t in enumerate(texts) if t.startswith("if (isolatedBoot)")]
+        need(bool(isolated) and bool(beat) and all(k > beat[0] for k in isolated),
+             "isolated recovery must branch after input polling and the loop heartbeat")
+    try:
+        sleep = function_body(main, "static void sleepIsolatedBoot(")
+    except GuardError as e:
+        problems.append(f"main.cpp: {e}")
+    else:
+        sig = significant(sleep)
+        texts = [t for _, t in sig]
+        mark = [k for k, t in enumerate(texts) if "renderwatchdog::beginSleepEntry()" in t]
+        locks = [k for k, t in enumerate(texts) if t.startswith("RenderLock lock;")]
+        need(len(mark) == 1 and bool(locks) and mark[0] < locks[0],
+             "isolated sleep must mark its watchdog before the first lock")
+        if mark:
+            need(gated(sleep, sig[mark[0]][0]), f"isolated sleep mark must sit behind #if {GATE}")
     # sleepWithChargingPreparation(): the sleep entry's mark is the first statement. The sleep screen is drawn by the loop task, outside
     # the render stamp, so a sleep entry that hangs is covered by this mark and by nothing else. It is never cleared.
     try:
@@ -580,17 +596,21 @@ def source_controls() -> int:
     am = read(ACTIVITY_MANAGER)
     main = read(MAIN)
     stamp = "renderwatchdog::beginRender(currentActivity->name.c_str());\n"
-    mark = "renderwatchdog::beginSleepEntry();\n"
+    mark = "  renderwatchdog::beginSleepEntry();\n"
     held = "  const bool watchdogLogsHeld = renderwatchdog::holdsLogs();\n  if (watchdogLogsHeld) holdLastLogs(true);\n"
     hook_controls = {
         "stamp removed": (mutate(am, stamp, ""), main),
         "stamp moved before the lock": (
-            mutate(mutate(am, stamp, ""), "    RenderLock lock;\n    if (enteringActivity",
-                   '    renderwatchdog::beginRender("x");\n    RenderLock lock;\n    if (enteringActivity'),
+            mutate(mutate(am, stamp, ""), "    RenderLock lock;\n    const uint8_t work",
+                   '    renderwatchdog::beginRender("x");\n    RenderLock lock;\n    const uint8_t work'),
             main),
         "clear removed": (mutate(am, "renderwatchdog::endRender();\n", ""), main),
         "task start removed": (mutate(am, "renderwatchdog::start();\n", ""), main),
         "heartbeat removed": (am, mutate(main, "renderwatchdog::noteLoopPass();\n", "")),
+        "recovery bypasses heartbeat": (am, mutate(main, "void loop() {\n",
+            "void loop() {\n  if (isolatedBoot) { loopIsolatedBoot(); return; }\n")),
+        "isolated sleep mark removed": (am, drop_after(main, "static void sleepIsolatedBoot(",
+            "renderwatchdog::beginSleepEntry();")),
         "early sleep call removed": (am, mutate(main, "sleepIfRenderWatchdog();\n", "")),
         "report not taken": (am, mutate(main, "renderwatchdog::takeReport(watchdogEvent)", "false")),
         "sleep-entry mark removed": (am, mutate(main, mark, "")),
@@ -598,8 +618,8 @@ def source_controls() -> int:
             am, mutate(mutate(main, mark, ""), "  HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation\n",
                        "  HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation\n"
                        "  renderwatchdog::beginSleepEntry();\n")),
-        "sleep-entry mark ungated": (am, mutate(main, "#if FREEINK_CAP_POWER_POLICY\n  // POWER.md AW-04: the sleep entry has begun.",
-                                                "#if 1\n  // POWER.md AW-04: the sleep entry has begun.")),
+        "sleep-entry mark ungated": (am, mutate(main, "#if FREEINK_CAP_POWER_POLICY\n  renderwatchdog::beginSleepEntry();",
+                                                "#if 1\n  renderwatchdog::beginSleepEntry();")),
         "reset loop does not spend the request": (am, mutate(main, "renderwatchdog::resetLoopSlept();\n", "")),
         "ring not held": (am, mutate(main, held, "")),
         "ring held after HalSystem::begin": (

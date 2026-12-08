@@ -141,15 +141,31 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
 }
 
 void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height, bool turnOffScreen) {
+#if FREEINK_DEVICE_SILKSCREEN
+  noteBatteryRefreshStart();
+#endif
   HalSpiBus::Lock spiLock;
   einkDisplay.displayWindow(x, y, width, height, turnOffScreen);
+#if FREEINK_DEVICE_SILKSCREEN
+  notePaintComplete();
+#endif
 }
 
 bool HalDisplay::canUpdateGrayscaleWindow() const { return einkDisplay.canUpdateGrayscaleWindow(); }
 
 bool HalDisplay::displayGrayscaleWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height) {
+#if FREEINK_DEVICE_SILKSCREEN
+  noteBatteryRefreshStart();
+#endif
   HalSpiBus::Lock spiLock;
-  return einkDisplay.displayGrayscaleWindow(x, y, width, height);
+  const bool painted = einkDisplay.displayGrayscaleWindow(x, y, width, height);
+#if FREEINK_DEVICE_SILKSCREEN
+  if (painted)
+    notePaintComplete();
+  else
+    noteBatteryRefreshEnd();
+#endif
+  return painted;
 }
 
 void HalDisplay::setInverted(bool inverted) {
