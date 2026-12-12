@@ -27,6 +27,7 @@ class OtaUpdater {
     HASH_MISMATCH_ERROR,
     WRONG_DEVICE_ERROR,
     SD_CARD_FULL_ERROR,
+    POWER_UNSAFE,
   };
 
   size_t getOtaSize() const { return otaSize; }

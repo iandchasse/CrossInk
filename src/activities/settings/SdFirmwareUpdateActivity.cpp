@@ -90,7 +90,8 @@ bool SdFirmwareUpdateActivity::validateFirmware() {
   // power): a write that browns out halfway is worse than no update. Checked
   // again right before the write.
   if (powerManager.firmwareUpdateBlockedByBattery()) {
-    errorMessage = tr(STR_BATTERY_TOO_LOW_FOR_UPDATE);
+    errorMessage =
+        BoardConfig::isSilkscreen() ? tr(STR_FIRMWARE_UPDATE_BATTERY_RANGE) : tr(STR_BATTERY_TOO_LOW_FOR_UPDATE);
     return false;
   }
 #endif
@@ -137,6 +138,10 @@ bool SdFirmwareUpdateActivity::validateFirmware() {
 void SdFirmwareUpdateActivity::setError(firmware_flash::Result result) {
   errorResult = result;
   switch (result) {
+    case firmware_flash::Result::POWER_UNSAFE:
+      errorMessage =
+          BoardConfig::isSilkscreen() ? tr(STR_FIRMWARE_UPDATE_BATTERY_RANGE) : tr(STR_BATTERY_TOO_LOW_FOR_UPDATE);
+      break;
     case firmware_flash::Result::OPEN_FAIL:
       errorMessage = tr(STR_FIRMWARE_FILE_OPEN_FAILED);
       break;
@@ -213,7 +218,8 @@ void SdFirmwareUpdateActivity::onConfirmationResult(const ActivityResult& result
 void SdFirmwareUpdateActivity::performUpdate() {
 #ifndef SIMULATOR
   if (powerManager.firmwareUpdateBlockedByBattery()) {  // USB may have left during the prompt
-    errorMessage = tr(STR_BATTERY_TOO_LOW_FOR_UPDATE);
+    errorMessage =
+        BoardConfig::isSilkscreen() ? tr(STR_FIRMWARE_UPDATE_BATTERY_RANGE) : tr(STR_BATTERY_TOO_LOW_FOR_UPDATE);
     RenderLock lock(*this);
     state = State::FAILED;
     requestUpdate();

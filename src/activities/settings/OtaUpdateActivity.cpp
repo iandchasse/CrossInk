@@ -21,12 +21,20 @@
 #include "network/RadioIdle.h"
 
 namespace {
+StrId updatePowerMessage() {
+#ifndef SIMULATOR
+  if (BoardConfig::isSilkscreen()) return StrId::STR_FIRMWARE_UPDATE_BATTERY_RANGE;
+#endif
+  return StrId::STR_BATTERY_TOO_LOW_FOR_UPDATE;
+}
+
 bool hasActiveWifiConnection() { return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0); }
 
 StrId failureMessageFor(const OtaUpdater::OtaUpdaterError error) {
   if (error == OtaUpdater::HASH_MISMATCH_ERROR) return StrId::STR_UPDATE_HASH_MISMATCH;
   if (error == OtaUpdater::WRONG_DEVICE_ERROR) return StrId::STR_FIRMWARE_WRONG_DEVICE;
   if (error == OtaUpdater::SD_CARD_FULL_ERROR) return StrId::STR_SD_CARD_FULL;
+  if (error == OtaUpdater::POWER_UNSAFE) return updatePowerMessage();
   return StrId::STR_UPDATE_FAILED;
 }
 
@@ -221,7 +229,7 @@ void OtaUpdateActivity::runUpdateInstall() {
   if (powerManager.firmwareUpdateBlockedByBattery()) {
     {
       RenderLock lock(*this);
-      failureMessage = StrId::STR_BATTERY_TOO_LOW_FOR_UPDATE;
+      failureMessage = updatePowerMessage();
       state = FAILED;
     }
     requestUpdate(true);

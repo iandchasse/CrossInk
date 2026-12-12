@@ -1,6 +1,10 @@
 #include "FirmwareFlasher.h"
 
 #include <Arduino.h>
+#include <BoardConfig.h>
+#if FREEINK_DEVICE_SILKSCREEN
+#include <HalPowerManager.h>
+#endif
 #include <HalStorage.h>
 #include <Logging.h>
 #include <esp_ota_ops.h>
@@ -66,6 +70,8 @@ const char* resultName(Result r) {
       return "WRITE_FAIL";
     case Result::OTADATA_FAIL:
       return "OTADATA_FAIL";
+    case Result::POWER_UNSAFE:
+      return "POWER_UNSAFE";
   }
   return "?";
 }
@@ -329,6 +335,9 @@ Result flashValidatedFile(HalFile& file, const ValidatedImage& image, ProgressCb
   size_t erasedUpto = 0;
   while (streamPos < firmwareSize) {
     if (streamPos >= erasedUpto) {
+#if FREEINK_DEVICE_SILKSCREEN
+      if (BoardConfig::isSilkscreen() && powerManager.firmwareUpdateBlockedByBattery()) return Result::POWER_UNSAFE;
+#endif
       size_t eraseLen = std::min<size_t>(BLK, dest->size - streamPos);
       eraseLen = (eraseLen + SEC - 1) & ~(SEC - 1);
       eraseLen = std::min<size_t>(eraseLen, dest->size - streamPos);
@@ -373,6 +382,9 @@ Result flashValidatedFile(HalFile& file, const ValidatedImage& image, ProgressCb
     LOG_ERR("FLASH", "Flash readback did not match the validated image; boot selection unchanged");
     return Result::BAD_SHA;
   }
+#if FREEINK_DEVICE_SILKSCREEN
+  if (BoardConfig::isSilkscreen() && powerManager.firmwareUpdateBlockedByBattery()) return Result::POWER_UNSAFE;
+#endif
   if (!ota_boot::switchTo(dest)) {
     LOG_ERR("FLASH", "otadata switch failed");
     return Result::OTADATA_FAIL;

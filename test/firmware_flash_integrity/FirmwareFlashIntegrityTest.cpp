@@ -1,6 +1,9 @@
 #include <FirmwareBoardTag.h>
 #include <FirmwareFlasher.h>
 #include <HalStorage.h>
+#if FREEINK_DEVICE_SILKSCREEN
+#include <HalPowerManager.h>
+#endif
 #include <OtaBootSwitch.h>
 #include <esp_ota_ops.h>
 #include <openssl/sha.h>
@@ -30,6 +33,9 @@ std::array<uint8_t, slotSize> inactive;
 int cases;
 
 void reset(bool fromB = false) {
+#if FREEINK_DEVICE_SILKSCREEN
+  hostPowerChecks = hostBlockOnPowerCheck = 0;
+#endif
   a = {0, 16, 0x10000, slotSize, "ota0"};
   b = {0, 17, 0x30000, slotSize, "ota1"};
   metadata = {1, 0, 0xe000, 0x2000, "otadata"};
@@ -309,5 +315,16 @@ int main() {
   independentTargetAndValidation();
   unsafeLayouts();
   ioAndInterruption();
+#if FREEINK_DEVICE_SILKSCREEN
+  for (unsigned check = 1; check <= 3; ++check) {
+    reset();
+    prepare();
+    hostBlockOnPowerCheck = check;
+    expectPath(Result::POWER_UNSAFE, check == 1);
+    assert(hostPowerChecks == check && switches == 0);
+    if (check == 2) assert(erases == 1 && writes == 16);
+    if (check == 3) assert(reads > 0);
+  }
+#endif
   std::printf("%d flash integrity scenarios passed for chip 0x%04x\n", cases, chip);
 }

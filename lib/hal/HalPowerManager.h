@@ -232,10 +232,8 @@ class HalPowerManager {
   // the loop task.
   bool radioStartBlockedByBattery();
 
-  // True when writing a firmware image now could brown out: on battery below
-  // PowerConfig::firmwareUpdateMinMv (less PowerConfig::cutoffRadioAllowanceMv
-  // while the radio is on). False on boards without the check, on external
-  // power, and with no cell fitted.
+  // Silkscreen requires confirmed mux-selected USB or P+ within the write
+  // voltage range. Other boards keep their external-power/radio policy.
   bool firmwareUpdateBlockedByBattery() const;
 
   // Get battery percentage (0-100, or 101 while Silkscreen has no trusted estimate). The number for display: on
@@ -263,14 +261,9 @@ class HalPowerManager {
   bool atFullClock() const { return !isLowPower; }
 #endif
 
-  // PowerConfig::noChargeableCellNotice: the charge-status ladder shows the
-  // charger's no-battery blink, or external power runs the board and the battery
-  // reads below BatteryMonitor::CELL_PRESENT_MIN_MV (until it reads
-  // NO_CELL_CLEAR_MV again), so there is no cell or one too flat to charge;
-  // battery displays say that instead of a charge state. Always false on boards
-  // without the field. Reads at most once per BATTERY_POLL_MS.
+  // Legacy no-cell blink, or confirmed USB idle with P+ below 1 V. A BQ21040
+  // open node at float cannot be identified. Silkscreen polls at most every 1.5 s.
   bool noChargeableCell() const;
-  static constexpr uint16_t NO_CELL_CLEAR_MV = BatteryMonitor::CELL_PRESENT_MIN_MV + 100;
 
   // The charge-status ladder's decoded state (BoardConfig::hasChargeStatusLadder(),
   // Silkscreen), as BatteryMonitor last debounced it from HalGPIO::update(): Unknown

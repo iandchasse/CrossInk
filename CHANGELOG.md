@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Silkscreen: one image supports TP4056 and BQ21040 status signals, initializes the percentage on cold USB-idle startup, and shares firmware-write power checks with CrossPoint. Ambiguous USB idle holds a trusted percentage or starts an estimate capped at 99%; confirmed legacy Complete sets 100%.
+
 - Silkscreen: the normal 4.26-inch UC8279 path now uses the tested manufacturer initialization, aligned external B/W waveforms and X3 grayscale/AA on bare and bonded panels. SSD1677 and 3.68-inch driver selection are unchanged.
 
 ### Changed

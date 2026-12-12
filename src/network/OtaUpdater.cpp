@@ -455,6 +455,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   if (flashResult != firmware_flash::Result::OK) {
     LOG_ERR("OTA", "Firmware flash failed: %s", firmware_flash::resultName(flashResult));
     if (flashResult == firmware_flash::Result::BAD_SHA) return HASH_MISMATCH_ERROR;
+    if (flashResult == firmware_flash::Result::POWER_UNSAFE) return POWER_UNSAFE;
     return flashResult == firmware_flash::Result::OOM ? OOM_ERROR : INTERNAL_UPDATE_ERROR;
   }
 
