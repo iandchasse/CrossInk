@@ -4,6 +4,21 @@ Both TP4056 and BQ21040 assemblies use the same reader images. See
 [charger compatibility](CHARGER-COMPATIBILITY.md) for shared status decoding,
 USB-idle percentage startup, the 99% compromise and firmware-write checks.
 
+## Shared SDK controls: 2026-12-12
+
+Both readers now pin SDK `6bfeb094`. This restores the base input
+and IO18 wake profile only for CrossPoint's experimental 5.76/7.5-inch panels.
+CrossInk has neither target; its normal 4.26/3.68-inch behavior is unchanged.
+The existing CrossInk flash bundles remain the verified upstream-sync images
+below. The latest complete bundle archive is
+`../flash/silkscreen-flash-bundles-20261212.zip`; the short prompt is
+`../flash/silkscreen-large-panel-controls-20261212-WEBSITE-AGENT-PROMPT.txt`.
+See `../crosspoint-reader/docs/silkscreen/LARGE-PANEL-CONTROLS.md` for mapping,
+menu-only handedness, independent book orientation and required owner checks.
+The shared SDK profile checks and all 16 selected SDK suites passed. Four
+independent reviews and one targeted follow-up are clear; both final affected
+CrossPoint builds and linked-image checks passed. No board was flashed.
+
 ## Latest sync: 2026-12-11
 
 Merged official `crossink/development` through `2eeb2b6d` (26 incoming commits)
