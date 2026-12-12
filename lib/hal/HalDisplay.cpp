@@ -4,6 +4,8 @@
 #include <PowerManager.h>
 #include <XteinkDetect.h>
 
+#include <cstring>
+
 #include "HalSpiBus.h"
 
 namespace {
@@ -138,12 +140,16 @@ void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen)
 #if FREEINK_DEVICE_SILKSCREEN
   notePaintComplete();
 #endif
+#if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  lastPaintWasPlainUi = !readerRefresh && !turnOffScreen && !einkDisplay.isInverted() && einkDisplay.displayCommitted();
+#endif
 }
 
 void HalDisplay::displayWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height, bool turnOffScreen) {
 #if FREEINK_DEVICE_SILKSCREEN
   noteBatteryRefreshStart();
 #endif
+  rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   einkDisplay.displayWindow(x, y, width, height, turnOffScreen);
 #if FREEINK_DEVICE_SILKSCREEN
@@ -157,6 +163,7 @@ bool HalDisplay::displayGrayscaleWindow(uint16_t x, uint16_t y, uint16_t width, 
 #if FREEINK_DEVICE_SILKSCREEN
   noteBatteryRefreshStart();
 #endif
+  rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   const bool painted = einkDisplay.displayGrayscaleWindow(x, y, width, height);
 #if FREEINK_DEVICE_SILKSCREEN
@@ -170,10 +177,12 @@ bool HalDisplay::displayGrayscaleWindow(uint16_t x, uint16_t y, uint16_t width, 
 
 void HalDisplay::setInverted(bool inverted) {
   HalSpiBus::Lock spiLock;
+  if (einkDisplay.isInverted() != inverted) rejectPlainUiBaseline();
   einkDisplay.setInverted(inverted);
 }
 
 bool HalDisplay::restoreVisibleFrame() {
+  rejectPlainUiBaseline();
 #ifdef SIMULATOR
   return false;
 #else
@@ -186,6 +195,7 @@ void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
 #if FREEINK_DEVICE_SILKSCREEN
   noteBatteryRefreshStart();
 #endif
+  rejectPlainUiBaseline();
   if (isX3Panel() && mode == RefreshMode::HALF_REFRESH) {
     einkDisplay.requestResync(1);
   }
@@ -221,6 +231,7 @@ bool HalDisplay::displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback, 
 #if FREEINK_DEVICE_SILKSCREEN
   noteBatteryRefreshStart();
 #endif
+  rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   if (isX3Panel() && fallback == HALF_REFRESH) einkDisplay.requestResync(1);
   const bool result = einkDisplay.displayGrayscaleBase(mode, convertRefreshMode(fallback), turnOffScreen);
@@ -234,6 +245,7 @@ void HalDisplay::refreshDisplay(HalDisplay::RefreshMode mode, bool turnOffScreen
 #if FREEINK_DEVICE_SILKSCREEN
   noteBatteryRefreshStart();
 #endif
+  rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
 
   if (isX3Panel() && mode == RefreshMode::HALF_REFRESH) {
@@ -246,7 +258,27 @@ void HalDisplay::refreshDisplay(HalDisplay::RefreshMode mode, bool turnOffScreen
 #endif
 }
 
+void HalDisplay::rejectPlainUiBaseline() {
+#if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  lastPaintWasPlainUi = false;
+#endif
+}
+
+bool HalDisplay::hasPlainUiBaselineForReaderEntry() {
+#if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  HalSpiBus::Lock spiLock;
+  const char* controller = getControllerName();
+  return lastPaintWasPlainUi && controller && std::strcmp(controller, "UC8179") == 0 && !einkDisplay.isInverted() &&
+         einkDisplay.supportsAsyncRefresh() && !einkDisplay.refreshBusy();
+#else
+  return false;
+#endif
+}
+
 void HalDisplay::setReaderRefresh(bool reading) {
+#if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+  readerRefresh = reading;
+#endif
 #ifndef SIMULATOR
   // Drivers without reader-specific waveforms ignore the hint.
   setReaderRefreshIfSupported(einkDisplay, reading);
@@ -259,6 +291,7 @@ void HalDisplay::setOverlayFullTone(bool fullTone) { einkDisplay.setOverlayFullT
 
 bool HalDisplay::displayRetainedGrayscaleOverlay(uint16_t x, uint16_t y, uint16_t width, uint16_t height,
                                                  bool restore) {
+  rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   return retainedGrayscaleOverlayIfSupported(einkDisplay, x, y, width, height, restore);
 }
@@ -266,6 +299,7 @@ bool HalDisplay::displayRetainedGrayscaleOverlay(uint16_t x, uint16_t y, uint16_
 bool HalDisplay::isInverted() const { return einkDisplay.isInverted(); }
 
 void HalDisplay::deepSleep() {
+  rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   einkDisplay.deepSleep();
 }
@@ -316,6 +350,7 @@ void HalDisplay::displayGrayscaleBase(RefreshMode fallback, bool turnOffScreen) 
 #if FREEINK_DEVICE_SILKSCREEN
   noteBatteryRefreshStart();
 #endif
+  rejectPlainUiBaseline();
   // X3: a HALF or FULL fallback means the caller wants a clean base (e.g. the
   // sleep cover, a full-screen swap from arbitrary prior content). Without
   // this, the X3 grayscale base takes its gentle differential happy path and
@@ -362,6 +397,7 @@ void HalDisplay::displayGrayBuffer(bool turnOffScreen) {
 #if FREEINK_DEVICE_SILKSCREEN
   noteBatteryRefreshStart();
 #endif
+  rejectPlainUiBaseline();
   HalSpiBus::Lock spiLock;
   einkDisplay.displayGrayBuffer(turnOffScreen);
 #if FREEINK_DEVICE_SILKSCREEN
@@ -406,6 +442,7 @@ bool HalDisplay::supportsDeferredGrayscaleBase() const {
 }
 
 bool HalDisplay::displayGrayscaleBaseAsync(RefreshMode fallback) {
+  rejectPlainUiBaseline();
 #ifdef SIMULATOR
   displayGrayscaleBase(fallback);
   return false;

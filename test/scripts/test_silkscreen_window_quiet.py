@@ -46,6 +46,7 @@ struct EInkDisplay {
   }
 };
 struct HalDisplay {
+  void rejectPlainUiBaseline() {}  // X4 Pro-only bookkeeping is outside this quiet-window fixture.
   void displayWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height, bool turnOffScreen);
   bool displayGrayscaleWindow(uint16_t x, uint16_t y, uint16_t width, uint16_t height);
   EInkDisplay einkDisplay;
