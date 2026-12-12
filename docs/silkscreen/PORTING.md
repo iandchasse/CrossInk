@@ -4,6 +4,67 @@ Both TP4056 and BQ21040 assemblies use the same reader images. See
 [charger compatibility](CHARGER-COMPATIBILITY.md) for shared status decoding,
 USB-idle percentage startup, the 99% compromise and firmware-write checks.
 
+## Latest sync: 2026-12-11
+
+Merged official `crossink/development` through `2eeb2b6d` (26 incoming commits)
+in `781f9d45`. Both readers pin shared SDK `b6b95cf1`,
+which includes CrossPoint's supported FreeInk pin `ebbd3f59` (29 incoming commits).
+CrossPoint includes official `develop` through `5937ec3a` (23 incoming commits).
+CrossInk's incoming SDK pin `fe8d01fd` is already contained by the shared line.
+The two later, unpinned FreeInk-main commits stay out under the sync procedure.
+This entry supersedes the earlier snapshot below.
+
+The accepted charger compatibility repairs are committed: TP4056 and BQ21040
+use the same images, trusted estimates hold during ambiguous USB idle, cold idle
+can seed up to 99%, and confirmed legacy Complete sets 100%. See
+[CHARGER-COMPATIBILITY.md](CHARGER-COMPATIBILITY.md) for the limits and device checks.
+Battery redraw remains passive. Frontlight safeguards, SSD1677 refresh toggle,
+the manufacturer 800x480 UC8279 init/BW/AA/alignment and four-key access remain.
+The 3.68-inch display bus explicitly stays at its validated 10 MHz. The upstream
+X3 unknown-OLD rebase is separate from the manufacturer 800x480 driver branch.
+
+Conflict resolutions retain quiet battery paint hooks beside the X4 Pro-only
+baseline and combine fair plugin sleep delivery with the existing background
+stop. Upstream keypad focus replaces duplicate local drawing; the reader keeps
+its key-hint space and uses upstream OFF wording. CrossPoint's imported serial
+WiFi hook now respects battery limits during uploads and idle, and releases
+partial uploads before SD shutdown. Four independent initial reviews and one
+targeted follow-up are complete, with no unresolved finding.
+
+The first bench link exposed the imported serial server outside the bench source
+filter. Mechanical guards now omit that server in both bench profiles while
+keeping serial diagnostics. Eight preprocessing cases verified unchanged reader
+code and absent bench server references. All ten final builds ran after this fix.
+The bench audit also tracks the renamed generated EPUB initializer; disassembly
+confirmed it still only creates the existing static GIF mutex. Real-reader and
+unknown-initializer negative controls still reject the expected cases.
+
+Selected native suites passed 388 CrossPoint and 629 CrossInk tests. All 16
+selected SDK suites and 78 profile cases passed, as did the app power/input/
+display checks and six serial-hook cases with six expected negative controls.
+All ten requested PlatformIO builds and linked-image audits passed. The final
+committed-pin/source guards and census were accepted; the CrossPoint record is
+in `../crosspoint-reader/docs/silkscreen/SYNC-LOG.md`. Final census: 18 surfaces
+added, 3 removed. Build-time parent metadata and exact compiled trees are recorded
+in each bundle's `SOURCE-PROVENANCE.json`; only SDK pins and later documentation
+differ from the reviewed compiled firmware source.
+
+CrossInk build results (bytes; compiler warnings are retained in the task logs):
+
+| Target | Flash | Static RAM | Warnings |
+| --- | ---: | ---: | ---: |
+| `silkscreen-batlog` | 5896957 | 132376 | 5 |
+| `silkscreen` | 5887217 | 130792 | 5 |
+| `silkscreen-368` | 5746049 | 126896 | 5 |
+
+The usual `../flash/crossink-silkscreen*` folders contain matching four-part
+bundles and manifests. The complete archive is
+`../flash/silkscreen-upstream-sync-20261211.zip`; the short website prompt is
+beside it. Both held 4.5-inch fallback experiments are unchanged. The 7.5-inch
+and 5.76-inch CrossPoint builds remain Experimental. No hardware was flashed;
+real-board checks of charger states, percentage stability, refresh/AA, wake and
+all four orientations remain with the owner before a PR.
+
 ## Latest sync: 2026-12-08
 
 Merged official `crossink/development` through `8d46f461` (53 incoming
